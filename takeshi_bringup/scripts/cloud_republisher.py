@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 
-import time
-
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.qos import (
     QoSProfile,
@@ -10,12 +9,16 @@ from rclpy.qos import (
     DurabilityPolicy,
 )
 
+from rclpy.time import Time
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py import point_cloud2
+from tf2_ros import Buffer, TransformException, TransformListener
 
 
 INPUT_TOPIC = '/head_rgbd_sensor/depth_registered/rectified_points'
 OUTPUT_TOPIC = '/takeshi/octomap_points'
+FLOOR_FRAME = 'base_footprint'
+FLOOR_CLEARANCE_M = 0.03
 
 
 class CloudRepublisher(Node):
@@ -41,6 +44,13 @@ class CloudRepublisher(Node):
             qos_out
         )
 
+        self.tf_buffer = Buffer(node=self)
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.pending_cloud = None
+        self.retry_timer = self.create_timer(
+            0.02, self.publish_pending, clock=Clock(clock_type=ClockType.STEADY_TIME)
+        )
+
         self.sub = self.create_subscription(
             PointCloud2,
             INPUT_TOPIC,
@@ -48,95 +58,50 @@ class CloudRepublisher(Node):
             qos_in
         )
 
-        # Performance statistics
-        self.count = 0
-        self.total_points = 0
-        self.total_processing_ms = 0.0
-        self.total_age_ms = 0.0
-        self.age_samples = 0
-
-        self.last_report = time.monotonic()
-
         self.get_logger().info(
-            f'Cloud republisher ready: {INPUT_TOPIC} -> {OUTPUT_TOPIC}'
+            f'Cloud republisher ready: {INPUT_TOPIC} -> {OUTPUT_TOPIC}, '
+            f'keeping points above {FLOOR_CLEARANCE_M:.2f} m in {FLOOR_FRAME}'
         )
 
     def callback(self, msg):
+        self.pending_cloud = msg
+        self.publish_pending()
 
-        start = time.perf_counter()
+    def publish_pending(self):
+        msg = self.pending_cloud
+        if msg is None:
+            return
 
-        # Age relative to simulation clock.
-        # Requires use_sim_time=true and a valid /clock.
-        now_ns = self.get_clock().now().nanoseconds
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                FLOOR_FRAME, msg.header.frame_id, Time.from_msg(msg.header.stamp)
+            ).transform
+        except TransformException as error:
+            self.get_logger().debug(
+                f'Waiting for floor-filter TF: {error}', throttle_duration_sec=5.0
+            )
+            return
 
-        stamp_ns = (
-            msg.header.stamp.sec * 1_000_000_000
-            + msg.header.stamp.nanosec
-        )
-
-        if now_ns > 0 and stamp_ns > 0:
-            age_ms = (now_ns - stamp_ns) / 1e6
-            self.total_age_ms += age_ms
-            self.age_samples += 1
-
-        # Original working XYZ conversion
+        self.pending_cloud = None
         xyz = point_cloud2.read_points_numpy(
             msg,
             field_names=("x", "y", "z"),
-            skip_nans=True
+            skip_nans=True,
         )
 
+        # Compute only the Z row of the rotation. Keep the original sensor
+        # frame and timestamp so OctoMap still raycasts from the camera.
+        q = transform.rotation
+        height = (
+            2.0 * (q.x * q.z - q.w * q.y) * xyz[:, 0]
+            + 2.0 * (q.y * q.z + q.w * q.x) * xyz[:, 1]
+            + (1.0 - 2.0 * (q.x * q.x + q.y * q.y)) * xyz[:, 2]
+            + transform.translation.z
+        )
         cloud = point_cloud2.create_cloud_xyz32(
-            msg.header,
-            xyz
+            msg.header, xyz[height > FLOOR_CLEARANCE_M]
         )
-
         self.pub.publish(cloud)
-
-        processing_ms = (
-            time.perf_counter() - start
-        ) * 1000.0
-
-        self.count += 1
-        self.total_points += len(xyz)
-        self.total_processing_ms += processing_ms
-
-        # Report every five seconds, using wall time
-        now = time.monotonic()
-        elapsed = now - self.last_report
-
-        if elapsed >= 5.0:
-
-            hz = self.count / elapsed
-
-            avg_processing = (
-                self.total_processing_ms / self.count
-            )
-
-            avg_points = (
-                self.total_points / self.count
-            )
-
-            avg_age = (
-                self.total_age_ms / self.age_samples
-                if self.age_samples else float('nan')
-            )
-
-            self.get_logger().info(
-                f'XYZ rate: {hz:.2f} Hz | '
-                f'Points: {avg_points:.0f} | '
-                f'Processing: {avg_processing:.1f} ms | '
-                f'Cloud age: {avg_age:.1f} ms'
-            )
-
-            # Reset statistics
-            self.count = 0
-            self.total_points = 0
-            self.total_processing_ms = 0.0
-            self.total_age_ms = 0.0
-            self.age_samples = 0
-
-            self.last_report = now
 
 
 def main(args=None):

@@ -57,6 +57,11 @@ def generate_launch_description():
             'world',
             default_value=world
         ),
+        DeclareLaunchArgument(
+            'gazebo_server_only',
+            default_value='false',
+            description='Run Gazebo without its GUI.'
+        ),
 
         DeclareLaunchArgument(
             'map',
@@ -88,6 +93,7 @@ def generate_launch_description():
             PythonLaunchDescriptionSource(gazebo_launch),
             launch_arguments={
                 'world_file_name': LaunchConfiguration('world'),
+                'gazebo_server_only': LaunchConfiguration('gazebo_server_only'),
                 'robot_pos_x': '2.443',
                 'robot_pos_y': '-0.528',
                 'robot_pos_z': '0.0',

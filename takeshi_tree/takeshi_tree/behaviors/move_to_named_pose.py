@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import math
 import time
 import py_trees
 
@@ -7,6 +8,8 @@ from rclpy.action import ActionClient
 from action_msgs.msg import GoalStatus
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, MoveItErrorCodes
+
+from .moveit_result import describe_moveit_result
 
 
 class MoveToNamedPose(py_trees.behaviour.Behaviour):
@@ -30,6 +33,20 @@ class MoveToNamedPose(py_trees.behaviour.Behaviour):
         self._result_future = None
         self._start_time = None
 
+    def _target_joints(self):
+        if self.group == "arm" and self.target == "go":
+            return {
+                "arm_lift_joint": 0.0,
+                "arm_flex_joint": 0.0,
+                "arm_roll_joint": -1.57,
+                "wrist_flex_joint": -1.57,
+                "wrist_roll_joint": 0.0,
+            }
+        if self.group == "gripper" and self.target in ("open", "close"):
+            position = math.radians(71) if self.target == "open" else -0.75
+            return {"hand_motor_joint": position}
+        raise ValueError(f"Unsupported target: {self.group}/{self.target}")
+
     def initialise(self):
 
         self._goal_future = None
@@ -37,30 +54,15 @@ class MoveToNamedPose(py_trees.behaviour.Behaviour):
         self._result_future = None
 
         if not self._client.wait_for_server(timeout_sec=10.0):
-            self.node.get_logger().error(
-                "MoveIt action server not available"
-            )
+            self.node.get_logger().error("MoveIt action server not available")
             return
 
-        # Wall-clock timeout, independent of simulation time
         self._start_time = time.monotonic()
-
-        # Temporary named target for initial testing.
-        # Matches the successful terminal action request.
-
-        if self.group != "arm" or self.target != "go":
-            self.node.get_logger().error(
-                f"Unsupported target: {self.group}/{self.target}"
-            )
+        try:
+            joints = self._target_joints()
+        except ValueError as error:
+            self.node.get_logger().error(f"{self.name}: {error}")
             return
-
-        joints = {
-            "arm_lift_joint": 0.0,
-            "arm_flex_joint": 0.0,
-            "arm_roll_joint": -1.57,
-            "wrist_flex_joint": -1.57,
-            "wrist_roll_joint": 0.0,
-        }
 
         constraints = Constraints()
 
@@ -154,10 +156,14 @@ class MoveToNamedPose(py_trees.behaviour.Behaviour):
             result = self._result_future.result()
 
             status = result.status
-            error = result.result.error_code.val
+            error_code = result.result.error_code
+            error = error_code.val
 
             self.node.get_logger().info(
                 f"MoveIt result: status={status}, error={error}"
+            )
+            self.node.get_logger().info(
+                f"MoveIt result details: {describe_moveit_result(status, error_code)}"
             )
 
             if (

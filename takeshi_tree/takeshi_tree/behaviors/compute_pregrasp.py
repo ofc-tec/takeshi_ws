@@ -10,7 +10,11 @@ from tf_transformations import euler_from_quaternion, quaternion_from_euler
 
 
 class ComputePregrasp(py_trees.behaviour.Behaviour):
-    """Convert one fresh YOLO detection into an HSR top-down palm goal."""
+    """Convert fresh YOLO detections into an HSR top-down palm goal.
+
+    Latest TF lookups assume the robot base and head stay stationary from
+    detection capture through pregrasp computation.
+    """
 
     def __init__(self, node, tf_buffer, clearance):
         super().__init__("ComputePregrasp")
@@ -42,17 +46,19 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
             ]
         if not self.candidates:
             self.node.get_logger().error(f"No valid 3D detection for {target!r}")
+        else:
+            self.node.get_logger().info(
+                "Using latest TF for camera to base_link and base_link to odom "
+                "(stationary base and head assumed)"
+            )
 
     def _select_closest(self):
         ranked = []
         for label, candidate in self.candidates:
-            stamp = Time.from_msg(candidate.header.stamp)
             base_tf = self.tf_buffer.lookup_transform(
-                "base_link", candidate.header.frame_id, stamp
+                "base_link", candidate.header.frame_id, Time()
             )
             point = do_transform_point(candidate, base_tf)
-            # Keep the detection time for the subsequent odom lookup.
-            point.header.stamp = candidate.header.stamp
             distance = math.hypot(point.point.x, point.point.y)
             ranked.append((distance, label, point))
 
@@ -75,8 +81,7 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
         try:
             if self.selected_point is None:
                 self.selected_point = self._select_closest()
-            stamp = Time.from_msg(self.selected_point.header.stamp)
-            base_tf = self.tf_buffer.lookup_transform("odom", "base_link", stamp)
+            base_tf = self.tf_buffer.lookup_transform("odom", "base_link", Time())
         except TransformException as error:
             if time.monotonic() < self.deadline:
                 return status.RUNNING
@@ -88,13 +93,12 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
         _, _, yaw = euler_from_quaternion(
             [rotation.x, rotation.y, rotation.z, rotation.w]
         )
-        # The original HSR above approach points the palm's +Z down and
-        # aligns its horizontal heading with the base.
-        x, y, z, w = quaternion_from_euler(math.pi, 0.0, yaw)
         goal = PoseStamped()
         goal.header.frame_id = "odom"
-        goal.header.stamp = self.selected_point.header.stamp
+        goal.header.stamp = base_tf.header.stamp
         goal.pose.position = object_point.point
+        # Point palm +Z down and align its horizontal heading with the base.
+        x, y, z, w = quaternion_from_euler(math.pi, 0.0, yaw)
         goal.pose.position.z += self.clearance
         goal.pose.orientation = Quaternion(x=x, y=y, z=z, w=w)
         self.bb.pregrasp_pose = goal

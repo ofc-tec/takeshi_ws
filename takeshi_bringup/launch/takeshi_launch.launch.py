@@ -30,6 +30,11 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument(
+            "gazebo_server_only",
+            default_value="false",
+            description="Run Gazebo without its GUI.",
+        ),
+        DeclareLaunchArgument(
             "with_viewer",
             default_value="true",
             description="Start py_trees_ros_viewer GUI (py-trees-tree-viewer)",
@@ -52,6 +57,7 @@ def generate_launch_description():
             condition=IfCondition(LaunchConfiguration("start_tree")),
             parameters=[{
                 "use_sim_time": ParameterValue(use_sim_time, value_type=bool),
+                "tree": "test_navigation",
             }],
         ),
         ExecuteProcess(

@@ -9,6 +9,8 @@ from action_msgs.msg import GoalStatus
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import Constraints, JointConstraint, MoveItErrorCodes
 
+from .moveit_result import describe_moveit_result
+
 
 class MoveHead(py_trees.behaviour.Behaviour):
 
@@ -126,10 +128,14 @@ class MoveHead(py_trees.behaviour.Behaviour):
 
             result = self._result_future.result()
             result_status = result.status
-            error = result.result.error_code.val
+            error_code = result.result.error_code
+            error = error_code.val
 
             self.node.get_logger().info(
                 f"MoveIt result: status={result_status}, error={error}"
+            )
+            self.node.get_logger().info(
+                f"MoveIt result details: {describe_moveit_result(result_status, error_code)}"
             )
 
             if (

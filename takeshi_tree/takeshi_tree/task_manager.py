@@ -14,15 +14,14 @@ import yaml
 
 import py_trees
 import py_trees_ros
-#
-#from ament_index_python.packages import get_package_share_directory
 
-# from robotino_bts.trees.receptionist import create_behavior_tree
+from takeshi_tree.trees import grasping_tree, test_navigation
 
-from takeshi_tree.trees.test_navigation import create_behavior_tree
-#from robotino_bts.trees.receptionist import create_behavior_tree
-#from robotino_bts.trees.offer_seat import create_behavior_tree
-#from robotino_bts.trees.meet_guest import create_behavior_tree
+
+TREE_FACTORIES = {
+    "test_navigation": test_navigation.create_behavior_tree,
+    "grasping_tree": grasping_tree.create_behavior_tree,
+}
 
 
 class BTExecutor(Node):
@@ -34,34 +33,17 @@ class BTExecutor(Node):
     def __init__(self):
         super().__init__("bt_executor_main")
 
-        # ------------------------------------------------------------------ #
-        # 1) Declare + resolve known_locations YAML path (portable & editable)
-        # ------------------------------------------------------------------ #
+        tree_name = self.declare_parameter("tree", "test_navigation").value
+        if tree_name not in TREE_FACTORIES:
+            raise ValueError("tree must be 'test_navigation' or 'grasping_tree'")
+
         self.declare_parameter("known_locations", "")
-        param_path = str(self.get_parameter("known_locations").value).strip()
+        self.known_locations = {}
+        if tree_name == "test_navigation":
+            self._load_known_locations()
 
-        known_locations_file = self._resolve_known_locations_file(param_path)
-
-        # ------------------------------------------------------------------ #
-        # 2) Load known locations into self.known_locations
-        # ------------------------------------------------------------------ #
-        try:
-            self.get_logger().info(f"[bt_executor] Loading known locations from: {known_locations_file}")
-
-            with open(known_locations_file, "r") as f:
-                data = yaml.safe_load(f) or {}
-
-            self.known_locations = data if isinstance(data, dict) else {}
-            self.get_logger().info(f"[bt_executor] Loaded known locations: {list(self.known_locations.keys())}")
-        except Exception as e:
-            self.get_logger().error(f"[bt_executor] Failed to load known locations file: {e}. Using empty dict.")
-            self.known_locations = {}
-
-        # ------------------------------------------------------------------ #
-        # 3) Build tree + setup introspection node
-        # ------------------------------------------------------------------ #
-        built = create_behavior_tree(self)
-        root = built.root
+        self.get_logger().info(f"[bt_executor] Selected tree: {tree_name}")
+        root = TREE_FACTORIES[tree_name](self).root
         self.tree = py_trees_ros.trees.BehaviourTree(root)
         try:
             self.tree.setup(node=None, node_name="tree", timeout=15.0)
@@ -76,6 +58,23 @@ class BTExecutor(Node):
             self.get_logger().error(f"[bt_executor] Error in tree.setup(): {e}")
 
         self.get_logger().info("[bt_executor] Behavior Tree setup complete (introspection node: /tree)")
+
+    def _load_known_locations(self):
+        param_path = str(self.get_parameter("known_locations").value).strip()
+
+        known_locations_file = self._resolve_known_locations_file(param_path)
+
+        try:
+            self.get_logger().info(f"[bt_executor] Loading known locations from: {known_locations_file}")
+
+            with open(known_locations_file, "r") as f:
+                data = yaml.safe_load(f) or {}
+
+            self.known_locations = data if isinstance(data, dict) else {}
+            self.get_logger().info(f"[bt_executor] Loaded known locations: {list(self.known_locations.keys())}")
+        except Exception as e:
+            self.get_logger().error(f"[bt_executor] Failed to load known locations file: {e}. Using empty dict.")
+            self.known_locations = {}
 
     def _resolve_known_locations_file(self, override: str) -> str:
         """
