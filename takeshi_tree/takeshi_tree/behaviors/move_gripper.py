@@ -10,34 +10,39 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 
 
 class MoveGripper(py_trees.behaviour.Behaviour):
-    """Open the HSR hand or close it using the gripper's effort action."""
+    """Position the HSR hand, then apply grasp effort when closing."""
 
     def __init__(self, name, node, *, open_hand):
         super().__init__(name)
         self.node = node
         self.goal_future = None
         self.result_future = None
-        if open_hand:
-            self.goal = FollowJointTrajectory.Goal()
-            self.goal.trajectory.joint_names = ["hand_motor_joint"]
-            self.goal.trajectory.points = [
-                JointTrajectoryPoint(
-                    positions=[1.0],
-                    time_from_start=Duration(sec=1),
-                )
-            ]
-            self.client = ActionClient(
-                node, FollowJointTrajectory, "/gripper_controller/follow_joint_trajectory"
+        position_goal = FollowJointTrajectory.Goal()
+        position_goal.trajectory.joint_names = ["hand_motor_joint"]
+        position_goal.trajectory.points = [
+            JointTrajectoryPoint(
+                positions=[1.0 if open_hand else 0.0],
+                time_from_start=Duration(sec=1),
             )
-        else:
-            self.goal = GripperApplyEffort.Goal(effort=-0.05, do_control_stop=True)
-            self.client = ActionClient(node, GripperApplyEffort, "/gripper_controller/grasp")
+        ]
+        position_client = ActionClient(
+            node, FollowJointTrajectory, "/gripper_controller/follow_joint_trajectory"
+        )
+        self.commands = [(position_client, position_goal)]
+        if not open_hand:
+            effort_goal = GripperApplyEffort.Goal(effort=-0.21, do_control_stop=False)
+            effort_client = ActionClient(node, GripperApplyEffort, "/gripper_controller/grasp")
+            self.commands.append((effort_client, effort_goal))
 
     def initialise(self):
+        self.command_index = 0
+        self.deadline = time.monotonic() + 60.0
+        self._reset_goal()
+
+    def _reset_goal(self):
         self.goal_future = None
         self.goal_handle = None
         self.result_future = None
-        self.deadline = time.monotonic() + 60.0
 
     def update(self):
         status = py_trees.common.Status
@@ -46,8 +51,11 @@ class MoveGripper(py_trees.behaviour.Behaviour):
             return status.FAILURE
         try:
             if self.goal_future is None:
-                if self.client.server_is_ready():
-                    self.goal_future = self.client.send_goal_async(self.goal)
+                client, goal = self.commands[self.command_index]
+                if client.server_is_ready():
+                    self.goal_future = client.send_goal_async(goal)
+                    if isinstance(goal, GripperApplyEffort.Goal):
+                        self.node.get_logger().info(f"{self.name} commanded grasp effort={goal.effort}")
                 return status.RUNNING
             if self.goal_handle is None:
                 if not self.goal_future.done():
@@ -60,8 +68,18 @@ class MoveGripper(py_trees.behaviour.Behaviour):
             if not self.result_future.done():
                 return status.RUNNING
             result = self.result_future.result()
+            if isinstance(result.result, GripperApplyEffort.Result):
+                self.node.get_logger().info(
+                    f"{self.name} grasp result effort={result.result.effort}, "
+                    f"stalled={result.result.stalled}"
+                )
             error_code = getattr(result.result, "error_code", 0)
             if result.status == GoalStatus.STATUS_SUCCEEDED and error_code == 0:
+                self.command_index += 1
+                if self.command_index < len(self.commands):
+                    self.node.get_logger().info(f"{self.name} position reached, applying grasp effort")
+                    self._reset_goal()
+                    return status.RUNNING
                 self.node.get_logger().info(f"{self.name} succeeded")
                 return status.SUCCESS
             self.node.get_logger().error(
