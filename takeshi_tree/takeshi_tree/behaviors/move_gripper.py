@@ -1,4 +1,3 @@
-import math
 import time
 
 import py_trees
@@ -23,7 +22,7 @@ class MoveGripper(py_trees.behaviour.Behaviour):
             self.goal.trajectory.joint_names = ["hand_motor_joint"]
             self.goal.trajectory.points = [
                 JointTrajectoryPoint(
-                    positions=[math.radians(71)],
+                    positions=[1.0],
                     time_from_start=Duration(sec=1),
                 )
             ]
