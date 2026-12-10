@@ -255,3 +255,145 @@ Planned components include:
 ## License
 
 Custom packages specify their respective licenses. Third-party packages retain their original licenses.
+
+## Real Robot (Toyota HSR-B)
+
+ROS 2 discovery from the Ubuntu 24.04 / Jazzy laptop was demonstrated on December 9, 2026. Full behavior-tree execution on hardware remains to be validated.
+
+### 1. Direct Ethernet connection
+
+On the laptop, connect the Ethernet cable and create the NetworkManager profile once. Replace `enp2s0` with your actual Ethernet interface if necessary.
+
+```bash
+sudo nmcli connection add type ethernet ifname enp2s0 \
+    con-name "Takeshi Direct" \
+    ipv4.method manual ipv4.addresses 169.254.11.200/16 \
+    ipv4.never-default yes ipv6.method disabled
+```
+
+If the profile exists, skip creation. Activate it:
+
+```bash
+sudo nmcli connection up "Takeshi Direct" ifname enp2s0
+ip -br addr
+cat /sys/class/net/enp2s0/carrier
+```
+
+Expected: `169.254.11.200/16` on the laptop and carrier `1`. If carrier is `0`, check the physical connection and robot power. If ABB or Robotino profiles activate automatically, explicitly select Takeshi Direct. Do not delete the other profiles.
+
+### 2. SSH access
+
+From the laptop:
+
+```bash
+ssh administrator@hsrb.local
+```
+
+If hostname resolution fails, inspect the robot's network addresses from its local console. The supplied DDS profile uses `169.254.11.192` as a peer, but that address did not respond during the initial wired test. The final successful SSH address and interface were not recorded.
+
+On the robot, inspect the existing configuration without changing it:
+
+```bash
+ip -br addr
+echo "$SSH_CONNECTION"
+cat /etc/opt/tmc/robot/ros2_setup.sh
+cat /etc/opt/tmc/robot/cyclonedds_profile.xml
+```
+
+Wireless was already configured on Takeshi. Verify which interface is actually used and ensure the DDS peer addresses match the network.
+
+### 3. CycloneDDS profile
+
+On the laptop, install CycloneDDS if needed:
+
+```bash
+sudo apt install ros-jazzy-rmw-cyclonedds-cpp
+```
+
+Save the supplied profile as `~/cyclonedds_profile.xml`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8" ?>
+<CycloneDDS xmlns="https://cdds.io/config" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="https://cdds.io/config https://raw.githubusercontent.com/eclipse-cyclonedds/cyclonedds/master/etc/cyclonedds.xsd">
+    <Domain id="any">
+        <General>
+            <Interfaces>
+                <NetworkInterface address="169.254.11.200" />
+            </Interfaces>
+            <AllowMulticast>false</AllowMulticast>
+            <MaxMessageSize>65500B</MaxMessageSize>
+        </General>
+        <Discovery>
+            <ParticipantIndex>auto</ParticipantIndex>
+            <MaxAutoParticipantIndex>100</MaxAutoParticipantIndex>
+            <Peers>
+                <Peer address="169.254.11.192"/>
+                <Peer address="localhost"/>
+            </Peers>
+        </Discovery>
+    </Domain>
+</CycloneDDS>
+
+```
+
+### 4. ROS 2 environment — real robot
+
+In each laptop terminal used for hardware:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/takeshi_ws/install/setup.bash
+
+export ROS_DOMAIN_ID=1
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+export CYCLONEDDS_URI=file://$HOME/cyclonedds_profile.xml
+
+unset ROS_LOCALHOST_ONLY
+unset ROS_AUTOMATIC_DISCOVERY_RANGE
+unset ROS_STATIC_PEERS
+
+ros2 daemon stop
+ros2 topic list --no-daemon
+```
+
+These are the environment settings used in the successful discovery session. Verify the robot's domain and actual network addresses if discovery fails. If the configuration file cannot be opened, verify its path. If the configured address does not match an available interface, check the active network profile.
+
+### 5. Hardware validation (pending)
+
+Do not start Gazebo or simulated controllers on the robot's ROS domain. First inspect the existing ROS graph:
+
+```bash
+ros2 node list
+ros2 topic list
+ros2 service list
+ros2 action list -t
+ros2 topic echo /joint_states --once
+```
+
+Verify TF, MoveIt, navigation, perception and real-world known locations. With a clear workspace, supervision and emergency stop accessible, validate individual behaviors before attempting the complete tree.
+
+The intended full-tree command, after these checks, is:
+
+```bash
+ros2 run takeshi_tree task_manager --ros-args -p use_sim_time:=false
+```
+
+This command is a planned hardware test, not a verified hardware launch recipe.
+
+### Switching back to simulation
+
+Use fresh terminals. Isolate simulation from hardware by disconnecting the robot network or using a separate ROS domain.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/takeshi_ws/install/setup.bash
+unset CYCLONEDDS_URI
+export ROS_DOMAIN_ID=42
+ros2 daemon stop
+```
+
+Domain 42 is an example, not a Toyota requirement. Use the same simulation domain in all simulation terminals. Follow the existing Simulation section and set `use_sim_time:=true` for simulation consumers, including:
+
+```bash
+ros2 run takeshi_tree task_manager --ros-args -p use_sim_time:=true
+```
