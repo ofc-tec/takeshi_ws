@@ -10,17 +10,18 @@ from tf_transformations import euler_from_quaternion, quaternion_from_euler
 
 
 class ComputePregrasp(py_trees.behaviour.Behaviour):
-    """Convert fresh YOLO detections into an HSR top-down palm goal.
+    """Convert fresh YOLO detections into HSR palm goals.
 
     Latest TF lookups assume the robot base and head stay stationary from
     detection capture through pregrasp computation.
     """
 
-    def __init__(self, node, tf_buffer, clearance):
+    def __init__(self, node, tf_buffer, clearance, *, strategy="top_down"):
         super().__init__("ComputePregrasp")
         self.node = node
         self.tf_buffer = tf_buffer
         self.clearance = clearance
+        self.strategy = strategy
         self.bb = self.attach_blackboard_client()
         for key in ("detections_log", "target_object"):
             self.bb.register_key(key, py_trees.common.Access.READ)
@@ -89,21 +90,31 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
             return status.FAILURE
 
         object_point = do_transform_point(self.selected_point, base_tf)
-        rotation = base_tf.transform.rotation
-        _, _, yaw = euler_from_quaternion(
-            [rotation.x, rotation.y, rotation.z, rotation.w]
-        )
         goal = PoseStamped()
         goal.header.frame_id = "odom"
         goal.header.stamp = base_tf.header.stamp
         goal.pose.position = object_point.point
-        # Point palm +Z down and align its horizontal heading with the base.
-        x, y, z, w = quaternion_from_euler(math.pi, 0.0, yaw)
         goal.pose.position.z += self.clearance
+        if self.strategy == "frontal":
+            base = base_tf.transform.translation
+            heading = math.atan2(object_point.point.y - base.y, object_point.point.x - base.x)
+            standoff = 0.04  # Meters toward the base along the approach line.
+            goal.pose.position.x -= standoff * math.cos(heading)
+            goal.pose.position.y -= standoff * math.sin(heading)
+            # Point palm +Z horizontally toward the object and +X up.
+            x, y, z, w = quaternion_from_euler(0.0, -math.pi / 2.0, heading + math.pi)
+        else:
+            rotation = base_tf.transform.rotation
+            _, _, yaw = euler_from_quaternion(
+                [rotation.x, rotation.y, rotation.z, rotation.w]
+            )
+            # Point palm +Z down and align its horizontal heading with the base.
+            x, y, z, w = quaternion_from_euler(math.pi, 0.0, yaw)
+
         goal.pose.orientation = Quaternion(x=x, y=y, z=z, w=w)
         self.bb.pregrasp_pose = goal
         self.node.get_logger().info(
-            f"Top-down hand_palm_link target in {goal.header.frame_id} "
+            f"{self.strategy} hand_palm_link target in {goal.header.frame_id} "
             f"with {self.clearance:.3f} m vertical clearance: {goal.pose}"
         )
         return status.SUCCESS

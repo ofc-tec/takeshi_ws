@@ -5,7 +5,7 @@ import time
 
 import py_trees
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped, Quaternion
+from geometry_msgs.msg import Point, Pose, PoseStamped, Quaternion
 from moveit_msgs.action import MoveGroup
 from moveit_msgs.msg import (
     BoundingVolume,
@@ -42,6 +42,7 @@ class MoveToPose(py_trees.behaviour.Behaviour):
         base_orientation_constraint=None,
         base_orientation_tolerance=0.1,
         base_orientation_link="base_footprint",
+        horizontal_start_key=None,
     ):
         super().__init__(name)
 
@@ -61,14 +62,14 @@ class MoveToPose(py_trees.behaviour.Behaviour):
         self.base_orientation_constraint = base_orientation_constraint
         self.base_orientation_tolerance = float(base_orientation_tolerance)
         self.base_orientation_link = base_orientation_link
+        self.horizontal_start_key = horizontal_start_key
 
         self._blackboard = None
-        if self.blackboard_key is not None:
+        if self.blackboard_key is not None or self.horizontal_start_key is not None:
             self._blackboard = self.attach_blackboard_client()
-            self._blackboard.register_key(
-                key=self.blackboard_key,
-                access=py_trees.common.Access.READ,
-            )
+            for key in dict.fromkeys((self.blackboard_key, self.horizontal_start_key)):
+                if key is not None:
+                    self._blackboard.register_key(key=key, access=py_trees.common.Access.READ)
 
         self._client = ActionClient(node, MoveGroup, "/move_action")
         self._goal_future = None
@@ -86,6 +87,14 @@ class MoveToPose(py_trees.behaviour.Behaviour):
             self._validate_configuration()
             pose = self._get_pose()
             self._validate_pose(pose)
+            start = None
+            if self.horizontal_start_key is not None:
+                start = getattr(self._blackboard, self.horizontal_start_key)
+                self._validate_pose(start)
+                if start.header.frame_id != pose.header.frame_id or not math.isclose(
+                    start.pose.position.z, pose.pose.position.z, abs_tol=1e-6
+                ):
+                    raise ValueError("horizontal path poses must share a frame and height")
         except (TypeError, ValueError, AttributeError) as error:
             self.node.get_logger().error(f"Invalid MoveToPose goal: {error}")
             return
@@ -97,13 +106,13 @@ class MoveToPose(py_trees.behaviour.Behaviour):
             return
 
         self._start_time = time.monotonic()
-        goal = self._build_goal(pose)
+        goal = self._build_goal(pose, start)
         self._goal_future = self._client.send_goal_async(
             goal,
             feedback_callback=self._feedback_callback,
         )
         self.node.get_logger().info(
-            f"MoveIt: {self.group_name} -> "
+            f"{self.name}: MoveIt {self.group_name} -> "
             f"{self.end_effector_link} in {pose.header.frame_id}"
         )
 
@@ -151,7 +160,7 @@ class MoveToPose(py_trees.behaviour.Behaviour):
             raise ValueError("numeric parameters must be finite")
 
     def _get_pose(self):
-        if self._blackboard is not None:
+        if self.blackboard_key is not None:
             try:
                 pose = getattr(self._blackboard, self.blackboard_key)
             except AttributeError as error:
@@ -196,7 +205,7 @@ class MoveToPose(py_trees.behaviour.Behaviour):
                 "base orientation constraint",
             )
 
-    def _build_goal(self, pose):
+    def _build_goal(self, pose, horizontal_start=None):
         goal_constraints = Constraints()
 
         position_constraint = PositionConstraint()
@@ -246,6 +255,12 @@ class MoveToPose(py_trees.behaviour.Behaviour):
         goal.planning_options.planning_scene_diff.is_diff = True
         goal.planning_options.planning_scene_diff.robot_state.is_diff = True
 
+        if horizontal_start is not None:
+            goal.request.path_constraints.position_constraints.append(
+                self._horizontal_path_constraint(horizontal_start, pose)
+            )
+            goal.request.path_constraints.orientation_constraints.append(orientation_constraint)
+
         if self.base_orientation_constraint is not None:
             path_constraint = OrientationConstraint()
             path_constraint.header = pose.header
@@ -266,6 +281,26 @@ class MoveToPose(py_trees.behaviour.Behaviour):
             )
 
         return goal
+
+    def _horizontal_path_constraint(self, start, end):
+        a, b = start.pose.position, end.pose.position
+        dx, dy = b.x - a.x, b.y - a.y
+        half_yaw = math.atan2(dy, dx) / 2.0
+        # Leave room for the pregrasp and grasp pose tolerances at both ends.
+        padding = 4.0 * self.position_tolerance
+        box = SolidPrimitive(
+            type=SolidPrimitive.BOX, dimensions=[math.hypot(dx, dy) + padding, padding, padding]
+        )
+        center = Pose(
+            position=Point(x=(a.x + b.x) / 2.0, y=(a.y + b.y) / 2.0, z=b.z),
+            orientation=Quaternion(z=math.sin(half_yaw), w=math.cos(half_yaw)),
+        )
+        return PositionConstraint(
+            header=end.header,
+            link_name=self.end_effector_link,
+            constraint_region=BoundingVolume(primitives=[box], primitive_poses=[center]),
+            weight=1.0,
+        )
 
     def update(self):
         status = py_trees.common.Status

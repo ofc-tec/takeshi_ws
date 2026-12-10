@@ -15,13 +15,14 @@ from .moveit_result import describe_moveit_result
 class MoveToNamedPose(py_trees.behaviour.Behaviour):
 
     def __init__(self, name, node, group="arm",
-                 target="go", timeout_sec=60.0):
+                 target="go", timeout_sec=60.0, *, joint_target=None):
 
         super().__init__(name)
 
         self.node = node
         self.group = group
         self.target = target
+        self.joint_target = joint_target
         self.timeout_sec = timeout_sec
 
         self._client = ActionClient(
@@ -34,6 +35,8 @@ class MoveToNamedPose(py_trees.behaviour.Behaviour):
         self._start_time = None
 
     def _target_joints(self):
+        if self.joint_target is not None:
+            return self.joint_target()
         if self.group == "arm" and self.target == "go":
             return {
                 "arm_lift_joint": 0.0,

@@ -23,6 +23,7 @@ def create_behavior_tree(node):
         name="NavToLivingRoom",
         node=node,
         location_name="living_room",
+        timeout_sec=120.0,
     )
 
     seq.add_children([arm_go, nav, create_grasping_subtree(node)])

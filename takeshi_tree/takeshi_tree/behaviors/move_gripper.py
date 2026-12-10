@@ -12,23 +12,25 @@ from trajectory_msgs.msg import JointTrajectoryPoint
 class MoveGripper(py_trees.behaviour.Behaviour):
     """Position the HSR hand, then apply grasp effort when closing."""
 
-    def __init__(self, name, node, *, open_hand):
+    def __init__(self, name, node, *, open_hand, position_before_effort=True):
         super().__init__(name)
         self.node = node
         self.goal_future = None
         self.result_future = None
-        position_goal = FollowJointTrajectory.Goal()
-        position_goal.trajectory.joint_names = ["hand_motor_joint"]
-        position_goal.trajectory.points = [
-            JointTrajectoryPoint(
-                positions=[1.0 if open_hand else 0.0],
-                time_from_start=Duration(sec=1),
+        self.commands = []
+        if open_hand or position_before_effort:
+            position_goal = FollowJointTrajectory.Goal()
+            position_goal.trajectory.joint_names = ["hand_motor_joint"]
+            position_goal.trajectory.points = [
+                JointTrajectoryPoint(
+                    positions=[1.0 if open_hand else 0.0],
+                    time_from_start=Duration(sec=1),
+                )
+            ]
+            position_client = ActionClient(
+                node, FollowJointTrajectory, "/gripper_controller/follow_joint_trajectory"
             )
-        ]
-        position_client = ActionClient(
-            node, FollowJointTrajectory, "/gripper_controller/follow_joint_trajectory"
-        )
-        self.commands = [(position_client, position_goal)]
+            self.commands.append((position_client, position_goal))
         if not open_hand:
             effort_goal = GripperApplyEffort.Goal(effort=-0.21, do_control_stop=False)
             effort_client = ActionClient(node, GripperApplyEffort, "/gripper_controller/grasp")

@@ -1,0 +1,12 @@
+areas:
+  table:
+    navigation_location: living_room
+
+    observation:
+      head_pan: 0.0
+      head_tilt: -0.2
+
+    capabilities:
+      detect: true
+      grasp: true
+      place: true

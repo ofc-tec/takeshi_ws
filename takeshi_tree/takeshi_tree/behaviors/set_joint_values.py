@@ -32,3 +32,22 @@ class SetJointValues(FromCallback):
             JointTrajectoryPoint(positions=positions, time_from_start=Duration(sec=2))
         ]
         return goal
+
+    def send_goal_request(self, goal):
+        self.node.get_logger().info(f"{self.name}: sending trajectory to {self.action_name}")
+        super().send_goal_request(goal)
+
+    def goal_response_callback(self, future):
+        super().goal_response_callback(future)
+        if self.goal_handle is not None and self.goal_handle.accepted:
+            self.node.get_logger().info(f"{self.name}: trajectory accepted, waiting for result")
+        else:
+            self.node.get_logger().error(f"{self.name}: controller did not accept the trajectory")
+
+    def get_result_callback(self, future):
+        super().get_result_callback(future)
+        result = self.result_message.result
+        self.node.get_logger().info(
+            f"{self.name}: trajectory result {self.result_status_string}, "
+            f"error_code={result.error_code}, error_string={result.error_string!r}"
+        )

@@ -1,0 +1,12 @@
+{
+  "command": "Navigate to the living room",
+  "steps": [
+    {
+      "action": "navigate_to",
+      "args": {
+        "location": "living_room"
+      }
+    }
+  ],
+  "assumptions": []
+}

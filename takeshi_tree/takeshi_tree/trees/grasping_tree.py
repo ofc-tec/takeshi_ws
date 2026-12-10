@@ -21,6 +21,7 @@ ARM_JOINTS = (
     "arm_lift_joint", "arm_flex_joint", "arm_roll_joint",
     "wrist_flex_joint", "wrist_roll_joint",
 )
+BASE_JOINTS = ("odom_x", "odom_y", "odom_t")
 ARM_CONTROLLER = "/arm_trajectory_controller/follow_joint_trajectory"
 
 
@@ -28,14 +29,18 @@ def create_grasping_subtree(node):
     target = node.declare_parameter("target_object", "any").value.strip()
     group = node.declare_parameter("planning_group", "whole_body").value
     gripper_backend = node.declare_parameter("gripper_backend", "controller").value
+    strategy = node.declare_parameter("grasp_strategy", "top_down").value
     clearance = 0.20
-    descent = node.declare_parameter("grasp_descent", 0.10).value
+    default_descent = 0.15 if strategy == "frontal" else 0.10
+    descent = node.declare_parameter("grasp_descent", default_descent).value
     if not target:
         raise ValueError("target_object must be 'any' or a YOLO class label")
     if group not in ("arm", "whole_body"):
         raise ValueError("planning_group must be 'arm' or 'whole_body'")
     if gripper_backend not in ("controller", "moveit"):
         raise ValueError("gripper_backend must be 'controller' or 'moveit'")
+    if strategy not in ("top_down", "frontal"):
+        raise ValueError("grasp_strategy must be 'top_down' or 'frontal'")
     if not 0.0 < descent <= clearance:
         raise ValueError("grasp_descent must be positive and at most 0.20 m")
 
@@ -55,13 +60,18 @@ def create_grasping_subtree(node):
 
     if gripper_backend == "moveit":
         open_gripper = MoveToNamedPose("OpenGripper", node, group="gripper", target="open")
-        close_gripper = MoveToNamedPose("CloseGripper", node, group="gripper", target="close")
     else:
         open_gripper = MoveGripper("OpenGripper", node, open_hand=True)
-        close_gripper = MoveGripper("CloseGripper", node, open_hand=False)
 
     latest_arm = None
     pregrasp_arm = None
+    latest_base = None
+    detection_joints = None
+
+    def read_joint_sample(sample, joint_names):
+        if sample is None or time.monotonic() - sample[0] > 2.0:
+            raise ValueError(f"No recent joint state for {', '.join(joint_names)}")
+        return sample[1].copy()
 
     def record_arm(message):
         nonlocal latest_arm
@@ -69,19 +79,46 @@ def create_grasping_subtree(node):
         if all(joint in positions and math.isfinite(positions[joint]) for joint in ARM_JOINTS):
             latest_arm = (time.monotonic(), [positions[joint] for joint in ARM_JOINTS])
 
+    def record_base(message):
+        nonlocal latest_base
+        positions = dict(zip(message.name, message.position))
+        if all(joint in positions and math.isfinite(positions[joint]) for joint in BASE_JOINTS):
+            latest_base = (time.monotonic(), [positions[joint] for joint in BASE_JOINTS])
+
     node.create_subscription(JointState, "/joint_states", record_arm, qos_profile_sensor_data)
+    node.create_subscription(JointState, "/odom_joint_states", record_base, qos_profile_sensor_data)
+
+    class SaveDetectionJoints(py_trees.behaviour.Behaviour):
+        def update(self):
+            nonlocal detection_joints
+            try:
+                arm = read_joint_sample(latest_arm, ARM_JOINTS)
+                base = read_joint_sample(latest_base, BASE_JOINTS)
+            except ValueError as error:
+                node.get_logger().error(f"Cannot save the initial YOLO joint state: {error}")
+                return py_trees.common.Status.FAILURE
+
+            detection_joints = dict(zip(ARM_JOINTS + BASE_JOINTS, arm + base))
+            return py_trees.common.Status.SUCCESS
+
+    def restore_detection_joints():
+        if detection_joints is None:
+            raise ValueError("No saved initial YOLO joint state")
+        return detection_joints
 
     def lower_arm():
         nonlocal pregrasp_arm
         pregrasp_arm = None
-        sample = latest_arm
-        if sample is None or time.monotonic() - sample[0] > 2.0:
-            raise ValueError("No recent arm joint state")
-        positions = sample[1].copy()
-        positions[0] -= descent
-        if positions[0] < 0.0:
-            raise ValueError("Grasp descent would exceed the lower arm lift limit")
-        pregrasp_arm = sample[1]
+        positions = read_joint_sample(latest_arm, ARM_JOINTS)
+        pregrasp_arm = positions.copy()
+        available_travel = max(0.0, positions[0])
+        actual_descent = min(descent, available_travel)
+        positions[0] = available_travel - actual_descent
+        if actual_descent < descent:
+            node.get_logger().warn(
+                f"Arm lift limit caps grasp descent at {actual_descent:.3f} m "
+                f"of the requested {descent:.3f} m"
+            )
         return positions
 
     def restore_arm():
@@ -92,12 +129,13 @@ def create_grasping_subtree(node):
     seq.add_children([
         move_head,
         InitBlackboard(target_object=target),
+        SaveDetectionJoints("SaveDetectionJoints"),
         py_trees.decorators.Timeout(
             name="DetectTargetWithTimeout",
             child=YoloDetectBehaviour("DetectTarget", node),
             duration=15.0,
         ),
-        ComputePregrasp(node, tf_buffer, clearance),
+        ComputePregrasp(node, tf_buffer, clearance, strategy=strategy),
         MoveToPose(
             "MoveToPregrasp",
             node,
@@ -109,9 +147,30 @@ def create_grasping_subtree(node):
             timeout_sec=300.0,
         ),
         open_gripper,
+    ])
+
+    if gripper_backend == "moveit":
+        close_gripper = MoveToNamedPose("CloseGripper", node, group="gripper", target="close")
+    else:
+        close_gripper = MoveGripper("CloseGripper", node, open_hand=False)
+    seq.add_children([
         SetJointValues("LowerToGrasp", ARM_CONTROLLER, ARM_JOINTS, lower_arm),
         close_gripper,
         SetJointValues("ReturnToPregrasp", ARM_CONTROLLER, ARM_JOINTS, restore_arm),
+        MoveToNamedPose(
+            "ReturnToDetectionJoints",
+            node,
+            group="whole_body_weighted",
+            target="initial YOLO joint state",
+            timeout_sec=300.0,
+            joint_target=restore_detection_joints,
+        ),
+        MoveHead(name="RestoreDetectionHeadPose", node=node, target=[0.0, -0.2]),
+        py_trees.decorators.Timeout(
+            name="DetectAfterReturnWithTimeout",
+            child=YoloDetectBehaviour("DetectAfterReturn", node),
+            duration=15.0,
+        ),
     ])
 
     return seq
