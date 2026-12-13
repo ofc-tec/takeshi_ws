@@ -27,6 +27,15 @@ class _InitCountBlackboard(InitBlackboard):
 class _CountYoloDetection(YoloDetectBehaviour):
     """Require a complete response from the shared YOLO behavior."""
 
+    def initialise(self):
+        """Start detection only when the service is already available."""
+        if self.cli.service_is_ready():
+            super().initialise()
+        else:
+            self.future = None
+            self._done = True
+            self.node.get_logger().error('YOLO detection service is unavailable')
+
     def update(self):
         """Reject missing responses and check alignment before using the log."""
         status = super().update()
@@ -49,6 +58,11 @@ class _CountYoloDetection(YoloDetectBehaviour):
             return py_trees.common.Status.FAILURE
 
         return status
+
+    def terminate(self, new_status):
+        """Drop a pending detection response when the subtree is stopped."""
+        if self.future is not None and not self.future.done():
+            self.future.cancel()
 
 
 def _observation_target(location):
@@ -81,7 +95,7 @@ def create_count_objects(node, category, location):
         memory=True,
         children=[
             _InitCountBlackboard(),
-            MoveHead(name='MoveHead', node=node, target=target),
+            MoveHead(name='MoveHead', node=node, target=target, server_wait_sec=0.0),
             py_trees.decorators.Timeout(
                 name='DetectObjectsWithTimeout',
                 child=_CountYoloDetection('DetectObjects', node),

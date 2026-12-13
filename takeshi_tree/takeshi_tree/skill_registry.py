@@ -14,12 +14,15 @@ def create_navigation(node, location):
         name=name,
         memory=True,
         children=[
-            MoveToNamedPose(name='ArmGo', node=node, group='arm', target='go'),
+            MoveToNamedPose(
+                name='ArmGo', node=node, group='arm', target='go', server_wait_sec=0.0,
+            ),
             NavToKnownLocation(
                 name=f'DriveTo_{location}',
                 node=node,
                 location_name=location,
                 timeout_sec=120.0,
+                server_wait_sec=0.0,
             ),
         ],
     )

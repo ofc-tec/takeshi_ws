@@ -1,4 +1,4 @@
-"""Build the GPSR speech intake tree."""
+"""Build the GPSR speech, planning and execution tree."""
 
 import py_trees
 from robotino_bts.behaviors.talk_behaviors import SayTextBehaviour
@@ -24,7 +24,8 @@ class InstructionTimeout(py_trees.decorators.Timeout):
 
 
 def create_behavior_tree(node):
-    """Capture one spoken command and request its plan."""
+    """Capture and execute one spoken command."""
+    from takeshi_tree.behaviors.execute_gpsr_plan import ExecuteGpsrPlan
     from takeshi_tree.behaviors.request_gpsr_plan import RequestGpsrPlan
 
     sequence = py_trees.composites.Sequence(
@@ -40,6 +41,7 @@ def create_behavior_tree(node):
             py_trees.timers.Timer(name="AfterPromptCooldown", duration=1.8),
             InstructionTimeout(node),
             RequestGpsrPlan(node),
+            ExecuteGpsrPlan(node),
         ],
     )
     root = py_trees.decorators.OneShot(

@@ -14,12 +14,14 @@ from .moveit_result import describe_moveit_result
 
 class MoveHead(py_trees.behaviour.Behaviour):
 
-    def __init__(self, name, node, target=(0.0, 0.0), timeout_sec=60.0):
+    def __init__(self, name, node, target=(0.0, 0.0), timeout_sec=60.0, *,
+                 server_wait_sec=10.0):
         super().__init__(name)
 
         self.node = node
         self.target = target
         self.timeout_sec = timeout_sec
+        self.server_wait_sec = server_wait_sec
 
         self._client = ActionClient(
             node, MoveGroup, "/move_action"
@@ -35,7 +37,7 @@ class MoveHead(py_trees.behaviour.Behaviour):
         self._goal_handle = None
         self._result_future = None
 
-        if not self._client.wait_for_server(timeout_sec=10.0):
+        if not self._client.wait_for_server(timeout_sec=self.server_wait_sec):
             self.node.get_logger().error(
                 "MoveIt action server not available"
             )

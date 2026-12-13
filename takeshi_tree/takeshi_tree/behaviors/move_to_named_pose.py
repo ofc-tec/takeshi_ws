@@ -15,7 +15,8 @@ from .moveit_result import describe_moveit_result
 class MoveToNamedPose(py_trees.behaviour.Behaviour):
 
     def __init__(self, name, node, group="arm",
-                 target="go", timeout_sec=60.0, *, joint_target=None):
+                 target="go", timeout_sec=60.0, *, joint_target=None,
+                 server_wait_sec=10.0):
 
         super().__init__(name)
 
@@ -24,6 +25,7 @@ class MoveToNamedPose(py_trees.behaviour.Behaviour):
         self.target = target
         self.joint_target = joint_target
         self.timeout_sec = timeout_sec
+        self.server_wait_sec = server_wait_sec
 
         self._client = ActionClient(
             node, MoveGroup, "/move_action"
@@ -56,7 +58,7 @@ class MoveToNamedPose(py_trees.behaviour.Behaviour):
         self._goal_handle = None
         self._result_future = None
 
-        if not self._client.wait_for_server(timeout_sec=10.0):
+        if not self._client.wait_for_server(timeout_sec=self.server_wait_sec):
             self.node.get_logger().error("MoveIt action server not available")
             return
 

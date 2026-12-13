@@ -41,7 +41,7 @@ class BTExecutor(Node):
 
         self.declare_parameter("known_locations", "")
         self.known_locations = {}
-        if tree_name == "test_navigation":
+        if tree_name in ("test_navigation", "gpsr"):
             self._load_known_locations()
 
         self.get_logger().info(f"[bt_executor] Selected tree: {tree_name}")
@@ -131,6 +131,7 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        node.tree.shutdown()
         executor.shutdown()
         node.destroy_node()
         rclpy.try_shutdown()

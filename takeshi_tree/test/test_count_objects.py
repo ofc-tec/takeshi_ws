@@ -42,6 +42,7 @@ def test_count_objects(node, blackboard, classes, expected):
     """Count individual fruit instances from one completed service request."""
     client = node.create_client.return_value
     client.wait_for_service.return_value = True
+    client.service_is_ready.return_value = True
     future = client.call_async.return_value
     future.done.return_value = False
     response = YoloDetect.Response(
@@ -70,6 +71,7 @@ def test_service_failure(node, blackboard, failure):
     blackboard.set('count', 99)
     client = node.create_client.return_value
     client.wait_for_service.return_value = failure != 'unavailable'
+    client.service_is_ready.return_value = failure != 'unavailable'
     future = client.call_async.return_value
     future.done.return_value = failure != 'timeout'
     future.result.return_value = None
@@ -134,7 +136,7 @@ def test_factory_children(node, blackboard):
     assert init.target_object == 'any'
     assert head.name == 'MoveHead'
     count_objects.MoveHead.assert_called_once_with(
-        name='MoveHead', node=node, target=[0.0, -0.2],
+        name='MoveHead', node=node, target=[0.0, -0.2], server_wait_sec=0.0,
     )
     assert isinstance(timeout, py_trees.decorators.Timeout)
     assert isinstance(timeout.decorated, YoloDetectBehaviour)

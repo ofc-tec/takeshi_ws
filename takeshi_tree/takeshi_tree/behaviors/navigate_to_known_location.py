@@ -20,7 +20,7 @@ class NavToKnownLocation(py_trees.behaviour.Behaviour):
                  plan_topic="/transformed_global_plan",
                  yaw_topic="/target_yaw",
                  lookahead_idx=3,
-                 align_timeout_sec=18.0):  # increased default
+                 align_timeout_sec=18.0, *, server_wait_sec=1.0):
         super().__init__(name)
         self.node = node
         self.location_name = location_name
@@ -30,6 +30,7 @@ class NavToKnownLocation(py_trees.behaviour.Behaviour):
         self.yaw_topic = yaw_topic
         self.lookahead_idx = int(lookahead_idx)
         self.align_timeout_sec = float(align_timeout_sec)
+        self.server_wait_sec = server_wait_sec
 
         #self._client = ActionClient(node, NavigateToPose, "navigate_to_pose")    ## FESTO ROBOTINO ACTION NAV
         self._client = ActionClient(node, NavigateToPose, "/move_base/move")      ## TAKESHI NAV
@@ -91,7 +92,7 @@ class NavToKnownLocation(py_trees.behaviour.Behaviour):
         self._final_yaw_published = False
         self._target_yaw = 0.0
         self.log_once = True
-        if not self._client.wait_for_server(timeout_sec=1.0):
+        if not self._client.wait_for_server(timeout_sec=self.server_wait_sec):
             self.node.get_logger().error("Nav2 action server not available")
             return
 
@@ -222,3 +223,13 @@ class NavToKnownLocation(py_trees.behaviour.Behaviour):
                 self._goal_handle.cancel_goal_async()
             except:
                 pass
+        elif self._goal_future is not None:
+            def cancel_pending(future):
+                try:
+                    handle = future.result()
+                    if handle.accepted:
+                        handle.cancel_goal_async()
+                except Exception as error:
+                    self.node.get_logger().warn(f"Cannot cancel pending navigation: {error}")
+
+            self._goal_future.add_done_callback(cancel_pending)
