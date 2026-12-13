@@ -1,25 +1,34 @@
 """Builders for the GPSR skills available to the executor."""
 
+import py_trees
+
+from takeshi_tree.behaviors.move_to_named_pose import MoveToNamedPose
 from takeshi_tree.behaviors.navigate_to_known_location import NavToKnownLocation
+from takeshi_tree.trees.count_objects import create_count_objects
 
 
 def create_navigation(node, location):
-    """Create a navigation behavior using the executor's ROS node."""
-    return NavToKnownLocation(
-        name=f'NavigateTo_{location}',
-        node=node,
-        location_name=location,
-        timeout_sec=120.0,
+    """Move the arm to go before navigating to a known location."""
+    name = f'NavigateTo_{location}'
+    return py_trees.composites.Sequence(
+        name=name,
+        memory=True,
+        children=[
+            MoveToNamedPose(name='ArmGo', node=node, group='arm', target='go'),
+            NavToKnownLocation(
+                name=f'DriveTo_{location}',
+                node=node,
+                location_name=location,
+                timeout_sec=120.0,
+            ),
+        ],
     )
 
 
 SKILL_REGISTRY = {
     'navigate_to': create_navigation,
+    'count_objects': create_count_objects,
 }
-
-# TODO(student): count_objects
-# Reuse MoveHead and YOLO, count detections matching the category, and
-# store the integer result on the shared blackboard.
 
 # TODO(student): say
 # Implement speech output and resolve placeholders such as {count}

@@ -1,0 +1,78 @@
+"""Run a GPSR plan with the Takeshi behavior tree executor."""
+
+import json
+from pathlib import Path
+import time
+
+import py_trees
+import py_trees_ros
+import rclpy
+from rclpy.executors import MultiThreadedExecutor
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+
+from takeshi_tree.plan_to_bt import build_gpsr_tree
+import yaml
+
+
+DEFAULT_PLAN = {'steps': [
+    {'action': 'navigate_to', 'args': {'location': 'living_room'}},
+    {'action': 'count_objects', 'args': {'category': 'fruit', 'location': 'table'}},
+    {'action': 'navigate_to', 'args': {'location': 'gpsr_instruction_point'}},
+]}
+
+
+def main(args=None):
+    """Load and execute a GPSR plan once, keeping snapshots available."""
+    rclpy.init(args=args)
+    node = Node('gpsr_task_manager')
+    executor = MultiThreadedExecutor()
+    tree = None
+    try:
+        locations_file = node.declare_parameter(
+            'known_locations', '~/.takeshi/rc_2025_known_locations.yaml',
+        ).value
+        plan_file = node.declare_parameter('plan_file', '').value
+        node.known_locations = yaml.safe_load(
+            Path(locations_file).expanduser().read_text(encoding='utf-8'),
+        )
+        if not isinstance(node.known_locations, dict):
+            raise ValueError('Known locations must contain a mapping')
+        plan = (
+            json.loads(Path(plan_file).expanduser().read_text(encoding='utf-8'))
+            if plan_file else DEFAULT_PLAN
+        )
+        sequence = build_gpsr_tree(plan, node)
+        root = py_trees.decorators.OneShot(
+            name='ROOT', child=sequence, policy=py_trees.common.OneShotPolicy.ON_COMPLETION,
+        )
+        tree = py_trees_ros.trees.BehaviourTree(root)
+        tree.setup(node_name='tree', timeout=15.0)
+        tree.node.set_parameters([Parameter('default_snapshot_stream', value=True)])
+        executor.add_node(node)
+        executor.add_node(tree.node)
+
+        steps = ' -> '.join(step.name for step in sequence.children)
+        node.get_logger().info(f'GPSR steps: {steps}')
+        reported = False
+        while rclpy.ok():
+            executor.spin_once(timeout_sec=0.05)
+            tree.tick()
+            if not reported and root.final_status is not None:
+                reported = True
+                node.get_logger().info(f'GPSR finished with {root.final_status.name}')
+                if py_trees.blackboard.Blackboard.exists('count'):
+                    count = py_trees.blackboard.Blackboard.get('count')
+                    node.get_logger().info(f'count = {count}')
+            time.sleep(0.05)
+    except (OSError, ValueError, RuntimeError, yaml.YAMLError) as error:
+        node.get_logger().error(str(error))
+        return 1
+    except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):
+        pass
+    finally:
+        executor.shutdown()
+        if tree is not None:
+            tree.shutdown()
+        node.destroy_node()
+        rclpy.try_shutdown()

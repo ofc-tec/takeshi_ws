@@ -15,12 +15,13 @@ import yaml
 import py_trees
 import py_trees_ros
 
-from takeshi_tree.trees import grasping_tree, test_navigation
+from takeshi_tree.trees import gpsr, grasping_tree, test_navigation
 
 
 TREE_FACTORIES = {
     "test_navigation": test_navigation.create_behavior_tree,
     "grasping_tree": grasping_tree.create_behavior_tree,
+    "gpsr": gpsr.create_behavior_tree,
 }
 
 
@@ -35,7 +36,8 @@ class BTExecutor(Node):
 
         tree_name = self.declare_parameter("tree", "test_navigation").value
         if tree_name not in TREE_FACTORIES:
-            raise ValueError("tree must be 'test_navigation' or 'grasping_tree'")
+            choices = ", ".join(TREE_FACTORIES)
+            raise ValueError(f"tree must be one of: {choices}")
 
         self.declare_parameter("known_locations", "")
         self.known_locations = {}

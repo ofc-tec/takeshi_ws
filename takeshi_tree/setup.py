@@ -10,6 +10,7 @@ setup(
         ('share/ament_index/resource_index/packages',
             ['resource/' + package_name]),
         ('share/' + package_name, ['package.xml']),
+        ('share/' + package_name + '/config', ['config/known_areas.yaml']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -25,6 +26,7 @@ setup(
     entry_points={
         'console_scripts': [
             'task_manager = takeshi_tree.task_manager:main',
+            'gpsr_task_manager = takeshi_tree.gpsr_task_manager:main',
         ],
     },
 )
