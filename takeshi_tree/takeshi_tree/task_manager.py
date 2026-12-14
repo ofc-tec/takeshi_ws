@@ -10,12 +10,12 @@ from rclpy.node import Node
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.parameter import Parameter
 
-import yaml
-
 import py_trees
 import py_trees_ros
 
 from takeshi_tree.trees import gpsr, grasping_tree, test_navigation
+from takeshi_tree.counting_catalog import configure_counting_catalog
+from takeshi_tree.known_locations import DEFAULT_KNOWN_LOCATIONS, load_known_locations
 
 
 TREE_FACTORIES = {
@@ -45,7 +45,11 @@ class BTExecutor(Node):
             self._load_known_locations()
 
         self.get_logger().info(f"[bt_executor] Selected tree: {tree_name}")
-        root = TREE_FACTORIES[tree_name](self).root
+        factory_args = {}
+        if tree_name == "gpsr":
+            self.counting_catalog = configure_counting_catalog(self)
+            factory_args["grammar_path"] = self.declare_parameter("gpsr_grammar_file", "").value
+        root = TREE_FACTORIES[tree_name](self, **factory_args).root
         self.tree = py_trees_ros.trees.BehaviourTree(root)
         try:
             self.tree.setup(node=None, node_name="tree", timeout=15.0)
@@ -69,10 +73,7 @@ class BTExecutor(Node):
         try:
             self.get_logger().info(f"[bt_executor] Loading known locations from: {known_locations_file}")
 
-            with open(known_locations_file, "r") as f:
-                data = yaml.safe_load(f) or {}
-
-            self.known_locations = data if isinstance(data, dict) else {}
+            self.known_locations = load_known_locations(known_locations_file)
             self.get_logger().info(f"[bt_executor] Loaded known locations: {list(self.known_locations.keys())}")
         except Exception as e:
             self.get_logger().error(f"[bt_executor] Failed to load known locations file: {e}. Using empty dict.")
@@ -94,7 +95,7 @@ class BTExecutor(Node):
                 raise FileNotFoundError(f"known_locations param points to missing file: {p}")
             return str(p)
 
-        return str(Path.home() / ".takeshi" / "rc_2025_known_locations.yaml")
+        return str(Path(DEFAULT_KNOWN_LOCATIONS).expanduser())
 
     def tick_tree(self):
         try:

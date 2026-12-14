@@ -12,7 +12,8 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 
 from takeshi_tree.plan_to_bt import build_gpsr_tree
-import yaml
+from takeshi_tree.counting_catalog import configure_counting_catalog
+from takeshi_tree.known_locations import DEFAULT_KNOWN_LOCATIONS, load_known_locations
 
 
 DEFAULT_PLAN = {'steps': [
@@ -30,14 +31,11 @@ def main(args=None):
     tree = None
     try:
         locations_file = node.declare_parameter(
-            'known_locations', '~/.takeshi/rc_2025_known_locations.yaml',
+            'known_locations', DEFAULT_KNOWN_LOCATIONS,
         ).value
         plan_file = node.declare_parameter('plan_file', '').value
-        node.known_locations = yaml.safe_load(
-            Path(locations_file).expanduser().read_text(encoding='utf-8'),
-        )
-        if not isinstance(node.known_locations, dict):
-            raise ValueError('Known locations must contain a mapping')
+        node.counting_catalog = configure_counting_catalog(node)
+        node.known_locations = load_known_locations(locations_file)
         plan = (
             json.loads(Path(plan_file).expanduser().read_text(encoding='utf-8'))
             if plan_file else DEFAULT_PLAN

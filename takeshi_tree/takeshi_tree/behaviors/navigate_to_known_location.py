@@ -8,6 +8,8 @@ from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Path
 from std_msgs.msg import Float32, Bool
 
+from takeshi_tree.known_locations import navigation_pose
+
 
 class NavToKnownLocation(py_trees.behaviour.Behaviour):
     """
@@ -20,10 +22,11 @@ class NavToKnownLocation(py_trees.behaviour.Behaviour):
                  plan_topic="/transformed_global_plan",
                  yaw_topic="/target_yaw",
                  lookahead_idx=3,
-                 align_timeout_sec=18.0, *, server_wait_sec=1.0):
+                 align_timeout_sec=18.0, *, server_wait_sec=1.0, pose=None):
         super().__init__(name)
         self.node = node
         self.location_name = location_name
+        self.pose = pose
         self.timeout_sec = float(timeout_sec)
         #self.plan_topic = plan_topic   # MPPI IMPORTANT DO NOT REMOVE
         self.plan_topic = "/plan"
@@ -96,14 +99,15 @@ class NavToKnownLocation(py_trees.behaviour.Behaviour):
             self.node.get_logger().error("Nav2 action server not available")
             return
 
-        loc = getattr(self.node, "known_locations", {}).get(self.location_name)
-        if not loc:
-            self.node.get_logger().error(f"Unknown location: {self.location_name}")
+        try:
+            pose = self.pose
+            if pose is None:
+                pose = navigation_pose(getattr(self.node, "known_locations", {}), self.location_name)
+        except ValueError as error:
+            self.node.get_logger().error(str(error))
             return
 
-        x, y = float(loc["x"]), float(loc["y"])
-        self._target_yaw = float(loc.get("yaw", 0.0))  # ← this is what we always use for final too
-        frame = loc.get("frame", "map")
+        x, y, self._target_yaw, frame = pose
 
         goal = NavigateToPose.Goal()
         goal.pose = PoseStamped()

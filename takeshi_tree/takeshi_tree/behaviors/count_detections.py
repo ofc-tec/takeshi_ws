@@ -3,11 +3,8 @@
 import py_trees
 
 
-FRUITS = {
-    'apple', 'banana', 'lemon', 'pear',
-    'plum', 'orange', 'strawberry', 'peach',
-}
-CATEGORIES = {'fruit': FRUITS}
+from takeshi_tree.behaviors.detection_result import observed_labels
+from takeshi_tree.counting_catalog import CountingCategory, resolve_category
 
 
 class CountDetections(py_trees.behaviour.Behaviour):
@@ -15,34 +12,28 @@ class CountDetections(py_trees.behaviour.Behaviour):
 
     def __init__(self, node, category):
         super().__init__('CountDetections')
-        if not isinstance(category, str) or category.strip().casefold() not in CATEGORIES:
-            raise ValueError(f'Unknown detection category {category!r}')
-
         self.node = node
-        self.category = category.strip().casefold()
+        self.category = (
+            category if isinstance(category, CountingCategory)
+            else resolve_category(node.counting_catalog, category)
+        )
         self.bb = self.attach_blackboard_client()
         self.bb.register_key('detections_log', py_trees.common.Access.READ)
         self.bb.register_key('count', py_trees.common.Access.WRITE)
+        self.bb.register_key('count_label', py_trees.common.Access.WRITE)
 
     def update(self):
         """Count each matching class in a completed, well-formed observation."""
-        log = self.bb.detections_log if self.bb.exists('detections_log') else None
-        entry = log[-1] if isinstance(log, list) and log else None
-        classes = entry.get('classes') if isinstance(entry, dict) else None
-        poses = entry.get('poses') if isinstance(entry, dict) else None
-
-        if (
-            not isinstance(classes, list)
-            or not isinstance(poses, list)
-            or len(classes) != len(poses)
-            or any(not isinstance(label, str) or not label.strip() for label in classes)
-        ):
+        labels = observed_labels(self.bb)
+        if labels is None:
             self.bb.unset('count')
+            self.bb.unset('count_label')
             self.node.get_logger().error('Missing or malformed YOLO detection results')
             return py_trees.common.Status.FAILURE
 
-        labels = [label.strip().casefold() for label in classes]
-        matches = [label for label in labels if label in CATEGORIES[self.category]]
+        matches = [label for label in labels if label in self.category.labels]
         self.bb.count = len(matches)
-        self.node.get_logger().info(f'Counted {len(matches)} {self.category}: {matches}')
+        label = self.category.singular if len(matches) == 1 else self.category.plural
+        self.bb.count_label = label
+        self.node.get_logger().info(f'Counted {len(matches)} {label}: {matches}')
         return py_trees.common.Status.SUCCESS

@@ -11,7 +11,8 @@ import pytest
 from std_msgs.msg import String
 
 from takeshi_tree.behaviors.execute_gpsr_plan import ExecuteGpsrPlan
-from takeshi_tree.plan_to_bt import SKILL_REGISTRY
+from takeshi_tree import skill_registry
+from takeshi_tree.skill_registry import SKILL_REGISTRY, Skill
 from takeshi_tree.trees import gpsr
 
 
@@ -34,7 +35,9 @@ class TestSkill(py_trees.behaviour.Behaviour):
 @pytest.fixture
 def execution(monkeypatch):
     """Use the real plan factory with a controllable navigation builder."""
-    node = Mock(known_locations={"living_room": {}, "gpsr_instruction_point": {}})
+    node = Mock(known_locations={
+        "living_room": {"x": 1, "y": 0}, "gpsr_instruction_point": {"x": 0, "y": 0},
+    })
     children = []
 
     def record_child(node, location):
@@ -44,10 +47,10 @@ def execution(monkeypatch):
 
     builder = Mock(side_effect=record_child)
 
-    def build_navigation(node, location):
+    def build_navigation(node, location, *, pose):
         return builder(node, location)
 
-    monkeypatch.setitem(SKILL_REGISTRY, "navigate_to", build_navigation)
+    monkeypatch.setattr(skill_registry, "create_navigation", build_navigation)
     behaviour = ExecuteGpsrPlan(node)
     try:
         yield behaviour, builder, children
@@ -167,13 +170,17 @@ def test_speech_tree_executes_planner_response(execution, monkeypatch, steps):
     behaviour, _, children = execution
     node = behaviour.node
 
-    def build_count(node, category, location):
-        child = TestSkill()
-        children.append(child)
-        return child
+    def prepare_count(context, category, location):
+        def build():
+            child = TestSkill()
+            children.append(child)
+            return child
 
-    monkeypatch.setitem(SKILL_REGISTRY, "count_objects", build_count)
+        return build
+
+    monkeypatch.setitem(SKILL_REGISTRY, "count_objects", Skill(prepare_count, produces_observation=True))
     tts_client = Mock()
+    tts_client.service_is_ready.side_effect = [False, True]
     planner_client = Mock()
     planner_reply = Future()
     planner_client.call_async.return_value = planner_reply
@@ -192,6 +199,9 @@ def test_speech_tree_executes_planner_response(execution, monkeypatch, steps):
     callback = node.create_subscription.call_args.args[2]
 
     try:
+        tree.tick()
+        assert tree.root.status == Status.RUNNING
+        tts_client.call_async.assert_not_called()
         tree.tick()
         command = "run the GPSR test command"
         callback(String(data=command))
@@ -215,3 +225,43 @@ def test_speech_tree_executes_planner_response(execution, monkeypatch, steps):
         tree.shutdown()
         py_trees.blackboard.Blackboard.unset("speech_last_text")
         py_trees.blackboard.Blackboard.unset("speech_last_stamp_ns")
+
+
+@pytest.mark.parametrize("heard_command", [True, False])
+def test_gpsr_grammar_restores_free(tmp_path, heard_command):
+    """Apply the generated phrases and restore free recognition after listening."""
+    grammar = tmp_path / "grammar.json"
+    phrases = ["go to the living room", "[unk]"]
+    grammar.write_text(json.dumps(phrases), encoding="utf-8")
+    node = Mock()
+    node.get_clock.return_value.now.side_effect = [
+        SimpleNamespace(nanoseconds=1), SimpleNamespace(nanoseconds=2),
+    ]
+    client = node.create_client.return_value
+    applied = Future()
+    restored = Future()
+    client.call_async.side_effect = [applied, restored]
+    listener = gpsr._speech_listener(node, str(grammar))
+    timeout = listener.children[1].decorated.decorated
+    callback = node.create_subscription.call_args.args[2]
+
+    listener.tick_once()
+    request = client.call_async.call_args.args[0]
+    assert request.mode == "CUSTOM"
+    assert list(request.phrases) == phrases
+    assert timeout.status == Status.INVALID
+
+    applied.set_result(SimpleNamespace(ok=True, message="CUSTOM"))
+    listener.tick_once()
+    assert timeout.status == Status.RUNNING
+    if heard_command:
+        callback(String(data=phrases[0]))
+    else:
+        timeout.finish_time = 0.0
+
+    listener.tick_once()
+    assert client.call_async.call_args.args[0].mode == "FREE"
+    assert listener.status == Status.RUNNING
+    restored.set_result(SimpleNamespace(ok=True, message="FREE"))
+    listener.tick_once()
+    assert listener.status == (Status.SUCCESS if heard_command else Status.FAILURE)

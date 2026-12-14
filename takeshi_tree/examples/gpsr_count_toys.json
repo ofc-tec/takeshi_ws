@@ -1,0 +1,9 @@
+{
+  "command": "Tell me how many toys there are on the table.",
+  "steps": [
+    {"action": "navigate_to", "args": {"location": "living_room"}},
+    {"action": "count_objects", "args": {"category": "toy", "location": "table"}},
+    {"action": "navigate_to", "args": {"location": "gpsr_instruction_point"}},
+    {"action": "report_results", "args": {}}
+  ]
+}
