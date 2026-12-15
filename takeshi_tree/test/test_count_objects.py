@@ -40,7 +40,8 @@ def node(monkeypatch, tmp_path):
         '| banana | ![](banana.png) |\n'
         '# Class snacks (snack)\n| pringles | ![](pringles.png) |\n'
         '# Class toys (toy)\n| tennis_ball | ![](tennis_ball.png) |\n'
-        '| rubiks_cube | ![](rubiks_cube.png) |\n',
+        '| rubiks_cube | ![](rubiks_cube.png) |\n'
+        '# Class dishes (dish)\n| cup | ![](cup.png) |\n| bowl | ![](bowl.png) |\n',
         encoding='utf-8',
     )
     return Mock(
@@ -222,8 +223,33 @@ def test_any_counts_competition_objects(node, blackboard):
     blackboard.set('detections_log', [{'classes': labels, 'poses': [object()] * len(labels)}])
     leaf = CountDetections(node, 'objects')
     leaf.tick_once()
-    assert blackboard.get('count') == 3
+    assert blackboard.get('count') == 4
     assert blackboard.get('count_label') == 'objects'
+
+
+def test_count_exact_object_excludes_other_category_members(node, blackboard):
+    labels = ['cup', 'bowl', 'CUP']
+    observation = YoloDetect.Response(
+        class_names=labels, poses=[PoseStamped() for _ in labels],
+    )
+    observation.detections.header.frame_id = 'camera'
+    node.create_client.return_value.call_async.return_value.result.return_value = observation
+    tree = build_gpsr_tree({'steps': [
+        {'action': 'count_objects', 'args': {'object': 'cup', 'location': 'table'}},
+    ]}, node)
+    tree.tick_once()
+    assert tree.status == py_trees.common.Status.SUCCESS
+    assert blackboard.get('count') == 2
+    assert blackboard.get('count_label') == 'objects labeled cup'
+
+
+@pytest.mark.parametrize('selectors', [{}, {'category': 'dish', 'object': 'cup'}])
+def test_count_requires_one_selector(node, selectors):
+    with pytest.raises(ValueError, match='requires exactly one'):
+        build_gpsr_tree({'steps': [
+            {'action': 'count_objects', 'args': {'location': 'table', **selectors}},
+        ]}, node)
+    node.create_client.assert_not_called()
 
 
 def test_snacks_use_competition_category(node, blackboard):

@@ -8,9 +8,11 @@ import py_trees
 import pytest
 
 from takeshi_tree.behaviors import move_to_named_pose, navigate_to_known_location
+from takeshi_tree import skill_registry
 from takeshi_tree.plan_factory import build_plan_tree
 from takeshi_tree.plan_to_bt import build_gpsr_tree
 from takeshi_tree.skill_registry import SKILL_REGISTRY, Skill, skill_arguments
+from takeshi_tree.trees import grasping_tree
 
 
 @pytest.fixture
@@ -99,10 +101,56 @@ def test_generic_factory_accepts_unrelated_registry_and_context():
     assert tree.children[0].name == 'toy task'
 
 
+def test_grasp_registers_named_target_and_builds_after_validation(node, monkeypatch):
+    """Advertise grasp and pass its target to the existing subtree builder."""
+    grasp = Mock(side_effect=lambda *_args, **_kwargs: py_trees.behaviours.Success(name='Grasping'))
+    monkeypatch.setattr(skill_registry, 'create_grasping_subtree', grasp)
+    pickup = {'action': 'grasp', 'args': {'object': 'cup'}}
+
+    with pytest.raises(ValueError, match='GPSR step 2'):
+        build_gpsr_tree({'steps': [pickup, navigation_step('unknown')]}, node)
+    grasp.assert_not_called()
+
+    tree = build_gpsr_tree({'steps': [navigation_step('living_room'), pickup]}, node)
+    assert [child.name for child in tree.children] == ['NavigateTo_living_room', 'Grasping']
+    grasp.assert_called_once_with(node, target_object='cup')
+    assert skill_arguments()['grasp'] == ['object']
+
+
+def test_grasp_subtrees_use_independent_targets_and_reuse_parameters(node, monkeypatch):
+    """Build two plan grasps and the standalone subtree on one node."""
+    parameters = {'target_object': Mock(value='bottle')}
+
+    def declare(name, default):
+        assert name not in parameters
+        parameters[name] = Mock(value=default)
+        return parameters[name]
+
+    node.has_parameter.side_effect = parameters.__contains__
+    node.get_parameter.side_effect = parameters.__getitem__
+    node.declare_parameter.side_effect = declare
+    for name in (
+        'Buffer', 'TransformListener', 'MoveHead', 'YoloDetectBehaviour', 'ComputePregrasp',
+        'MoveToPose', 'MoveGripper', 'SetJointValues', 'MoveToNamedPose',
+    ):
+        monkeypatch.setattr(
+            grasping_tree, name,
+            Mock(side_effect=lambda *_args, **_kwargs: py_trees.behaviours.Success(name='Stub')),
+        )
+
+    targets = [
+        grasping_tree.create_grasping_subtree(node, target_object='cup').children[1].target_object,
+        grasping_tree.create_grasping_subtree(node, target_object='apple').children[1].target_object,
+        grasping_tree.create_grasping_subtree(node).children[1].target_object,
+    ]
+    assert targets == ['cup', 'apple', 'bottle']
+
+
 @pytest.mark.parametrize(
     ('step', 'diagnostic'),
     [
         ({'action': 'unknown_skill', 'args': {}}, "unsupported action 'unknown_skill'"),
+        ({'action': 'grasp', 'args': {'object': 'any'}}, 'requires a named object'),
         ({'action': 'report_results', 'args': {}}, 'requires an observation'),
         ({'action': [], 'args': {}}, 'unsupported action'),
         ({'action': 'navigate_to', 'args': {}}, "missing a required argument: 'location'"),

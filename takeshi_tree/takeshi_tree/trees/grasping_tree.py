@@ -25,14 +25,24 @@ BASE_JOINTS = ("odom_x", "odom_y", "odom_t")
 ARM_CONTROLLER = "/arm_trajectory_controller/follow_joint_trajectory"
 
 
-def create_grasping_subtree(node):
-    target = node.declare_parameter("target_object", "any").value.strip()
-    group = node.declare_parameter("planning_group", "whole_body").value
-    gripper_backend = node.declare_parameter("gripper_backend", "controller").value
-    strategy = node.declare_parameter("grasp_strategy", "top_down").value
+def _parameter_value(node, name, default):
+    """Allow more than one grasp subtree to use the same node parameters."""
+    if node.has_parameter(name):
+        return node.get_parameter(name).value
+    return node.declare_parameter(name, default).value
+
+
+def create_grasping_subtree(node, *, target_object=None):
+    """Build the existing grasp sequence for a plan target or standalone parameter."""
+    if target_object is None:
+        target_object = _parameter_value(node, "target_object", "any")
+    target = target_object.strip()
+    group = _parameter_value(node, "planning_group", "whole_body")
+    gripper_backend = _parameter_value(node, "gripper_backend", "controller")
+    strategy = _parameter_value(node, "grasp_strategy", "top_down")
     clearance = 0.20
     default_descent = 0.15 if strategy == "frontal" else 0.10
-    descent = node.declare_parameter("grasp_descent", default_descent).value
+    descent = _parameter_value(node, "grasp_descent", default_descent)
     if not target:
         raise ValueError("target_object must be 'any' or a YOLO class label")
     if group not in ("arm", "whole_body"):
@@ -45,12 +55,11 @@ def create_grasping_subtree(node):
         raise ValueError("grasp_descent must be positive and at most 0.20 m")
 
     tf_buffer = Buffer(node=node)
-    node.pregrasp_tf_listener = TransformListener(tf_buffer, node)
-
     seq = py_trees.composites.Sequence(
         name="Grasping",
         memory=True,
     )
+    seq.pregrasp_tf_listener = TransformListener(tf_buffer, node)
 
     move_head = MoveHead(
         name="MoveHead",

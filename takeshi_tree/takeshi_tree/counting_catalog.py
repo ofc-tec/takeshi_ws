@@ -1,4 +1,4 @@
-"""Derive countable categories from the competition taxonomy."""
+"""Derive countable categories and object labels from the competition taxonomy."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,7 +56,7 @@ def configure_counting_catalog(node):
 
 
 def resolve_category(catalog, category):
-    """Resolve a plan's canonical category or spoken plural."""
+    """Resolve a plan's category or spoken plural."""
     if isinstance(category, str):
         name = spoken_label(category)
         if name in catalog:
@@ -65,3 +65,19 @@ def resolve_category(catalog, category):
             if name in (entry.singular, entry.plural):
                 return entry
     raise ValueError(f"Unsupported detection category {category!r}")
+
+
+def countable_object_labels(catalog):
+    """Get the competition object labels covered by the counting catalog."""
+    return catalog["any"].labels if "any" in catalog else frozenset()
+
+
+def resolve_count_object(catalog, object_name):
+    """Resolve a single exact label into a counting target."""
+    if isinstance(object_name, str):
+        label = spoken_label(object_name)
+        if label in countable_object_labels(catalog):
+            return CountingCategory(
+                f"object labeled {label}", f"objects labeled {label}", frozenset({label}),
+            )
+    raise ValueError(f"Unsupported counted object {object_name!r}")
