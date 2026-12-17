@@ -31,11 +31,15 @@ class MoveHead(py_trees.behaviour.Behaviour):
         self._goal_handle = None
         self._result_future = None
         self._start_time = None
+        self._cancel_deadline = None
+        self._cancel_requested = False
 
     def initialise(self):
         self._goal_future = None
         self._goal_handle = None
         self._result_future = None
+        self._cancel_deadline = None
+        self._cancel_requested = False
 
         if not self._client.wait_for_server(timeout_sec=self.server_wait_sec):
             self.node.get_logger().error(
@@ -102,16 +106,16 @@ class MoveHead(py_trees.behaviour.Behaviour):
         if self._goal_future is None:
             return status.FAILURE
 
-        elapsed = time.monotonic() - self._start_time
-
-        if elapsed > self.timeout_sec:
-            self.node.get_logger().warn("MoveIt timeout")
-            return status.FAILURE
-
         try:
+            now = time.monotonic()
+            # RECOVERY: After a timeout, wait for the goal to finish before returning failure.
+            if self._cancel_deadline is None and now - self._start_time >= self.timeout_sec:
+                self.node.get_logger().warn(f"{self.name}: MoveIt timeout. Waiting for goal to stop.")
+                self._cancel_deadline = now + 10.0
+
             if self._goal_handle is None:
                 if not self._goal_future.done():
-                    return status.RUNNING
+                    return self._wait_for_result(now)
 
                 self._goal_handle = self._goal_future.result()
 
@@ -123,10 +127,11 @@ class MoveHead(py_trees.behaviour.Behaviour):
                 self._result_future = (
                     self._goal_handle.get_result_async()
                 )
-                return status.RUNNING
 
             if not self._result_future.done():
-                return status.RUNNING
+                if self._cancel_deadline is not None:
+                    self._request_cancel()
+                return self._wait_for_result(now)
 
             result = self._result_future.result()
             result_status = result.status
@@ -140,6 +145,19 @@ class MoveHead(py_trees.behaviour.Behaviour):
                 f"MoveIt result details: {describe_moveit_result(result_status, error_code)}"
             )
 
+            if self._cancel_deadline is not None:
+                if result_status in (
+                    GoalStatus.STATUS_CANCELED, GoalStatus.STATUS_ABORTED, GoalStatus.STATUS_SUCCEEDED,
+                ):
+                    self.node.get_logger().info(
+                        f"{self.name}: MoveIt goal reached terminal status after timeout",
+                    )
+                else:
+                    self.node.get_logger().error(
+                        f"{self.name}: MoveIt goal stop unconfirmed (status={result_status})",
+                    )
+                return status.FAILURE
+
             if (
                 result_status == GoalStatus.STATUS_SUCCEEDED
                 and error == MoveItErrorCodes.SUCCESS
@@ -149,10 +167,25 @@ class MoveHead(py_trees.behaviour.Behaviour):
             return status.FAILURE
 
         except Exception as error:
-            self.node.get_logger().error(
-                f"MoveIt exception: {error}"
-            )
+            self.node.get_logger().error(f"MoveIt exception: {error}")
             return status.FAILURE
+
+    def _wait_for_result(self, now):
+        if self._cancel_deadline is not None and now >= self._cancel_deadline:
+            self.node.get_logger().error(
+                f"{self.name}: MoveIt goal stop unconfirmed after 10 seconds",
+            )
+            return py_trees.common.Status.FAILURE
+        return py_trees.common.Status.RUNNING
+
+    def _request_cancel(self):
+        if not self._cancel_requested:
+            self._cancel_requested = True
+            self.node.get_logger().info("Cancelling MoveIt goal")
+            try:
+                self._goal_handle.cancel_goal_async()
+            except Exception as error:
+                self.node.get_logger().error(f"{self.name}: MoveIt cancel request failed: {error}")
 
     def _feedback_callback(self, feedback_msg):
         self.node.get_logger().info(
@@ -168,10 +201,11 @@ class MoveHead(py_trees.behaviour.Behaviour):
                     or not self._result_future.done()
                 )
             ):
-                self.node.get_logger().info("Cancelling MoveIt goal")
-                self._goal_handle.cancel_goal_async()
+                self._request_cancel()
 
-        elif self._goal_future is not None:
+        elif self._goal_future is not None and not self._cancel_requested:
+            self._cancel_requested = True
+
             def cancel_pending(future):
                 try:
                     handle = future.result()

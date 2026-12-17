@@ -1,0 +1,11 @@
+# Gazebo only. The 0.50 m test width is narrower than the modeled diameter.
+# TODO before hardware use: tune bottom_length and the base_scan radii in
+# map_merger.yaml against the measured robot footprint and doorway clearances.
+safety_velocity_limiter:
+  ros__parameters:
+    enable_function: true
+    virtual_bumpers:
+      combination_bumper:
+        bumpers:
+          type_2:
+            bottom_length: 0.50

@@ -73,6 +73,11 @@ def _prepare_detection(context, object, location):
     return prepare_detect_object(context.node, object, location)
 
 
+def _prepare_person_detection(context, location):
+    """Check for a YOLO person detection in the requested observation area."""
+    return prepare_detect_object(context.node, 'person', location, name='DetectPerson')
+
+
 def _prepare_grasp(context, object):
     """Require a named pickup target before constructing a grasp subtree."""
     if not isinstance(object, str) or not object.strip() or object.strip().casefold() == 'any':
@@ -134,6 +139,7 @@ SKILL_REGISTRY = {
     'navigate_to': Skill(_prepare_navigation, establishes_destination=True),
     'count_objects': Skill(_prepare_count, produces_observation=True),
     'detect_object': Skill(_prepare_detection, produces_observation=True),
+    'detect_person': Skill(_prepare_person_detection, produces_observation=True),
     'grasp': Skill(_prepare_grasp),
     'give': Skill(_prepare_give),
     'report_results': Skill(_prepare_report),
@@ -150,9 +156,6 @@ def skill_arguments():
 # TODO(student): say
 # Implement speech output and resolve placeholders such as {count}
 # from the blackboard.
-
-# TODO(student): detect_person
-# Build a reusable human detection subtree.
 
 # TODO(student): release
 # Implement object release and placement.

@@ -193,12 +193,17 @@ def test_report_result_after_return(node, blackboard):
     assert report.status == py_trees.common.Status.SUCCESS
 
 
-@pytest.mark.parametrize('classes, found', [(['cup', 'bottle'], True), (['bottle'], False)])
-def test_detect_object_reports_observation(node, blackboard, classes, found):
-    """Both positive and negative observations can be reported after the return."""
+@pytest.mark.parametrize('action, args, label', [
+    ('detect_object', {'object': 'cup', 'location': 'table'}, 'cup'),
+    ('detect_person', {'location': 'table'}, 'person'),
+])
+@pytest.mark.parametrize('found', [True, False])
+def test_detection_reports_observation(node, blackboard, action, args, label, found):
+    """Object and person presence use the same observation and report path."""
+    classes = [label, 'bottle'] if found else ['bottle']
     node.known_locations['gpsr_instruction_point'] = {'x': 0, 'y': 0}
     tree = build_gpsr_tree({'steps': [
-        {'action': 'detect_object', 'args': {'object': 'cup', 'location': 'table'}},
+        {'action': action, 'args': args},
         {'action': 'navigate_to', 'args': {'location': 'gpsr_instruction_point'}},
         {'action': 'report_results', 'args': {}},
     ]}, node)
@@ -210,12 +215,12 @@ def test_detect_object_reports_observation(node, blackboard, classes, found):
     client.call_async.return_value.result.return_value = response
     detection.tick_once()
     assert detection.status == py_trees.common.Status.SUCCESS
-    assert blackboard.get('detection_result') == ('cup', 'table', found)
+    assert blackboard.get('detection_result') == (label, 'table', found)
     client.call_async.return_value.result.return_value = Mock(success=True)
     report.tick_once()
     text = client.call_async.call_args.args[0].text
     expected = 'I saw' if found else 'I did not see'
-    assert text == f'{expected} the cup at the table.'
+    assert text == f'{expected} the {label} at the table.'
 
 
 def test_any_counts_competition_objects(node, blackboard):

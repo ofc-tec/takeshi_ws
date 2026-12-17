@@ -3,10 +3,10 @@ project(takeshi_bringup)
 
 find_package(ament_cmake REQUIRED)
 
-# Install launch files
+# Install launch files and configuration
 install(
-  DIRECTORY launch/
-  DESTINATION share/${PROJECT_NAME}/launch
+  DIRECTORY launch config maps
+  DESTINATION share/${PROJECT_NAME}
 )
 
 # Install Python executables

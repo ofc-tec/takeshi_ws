@@ -98,7 +98,7 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
         if self.strategy == "frontal":
             base = base_tf.transform.translation
             heading = math.atan2(object_point.point.y - base.y, object_point.point.x - base.x)
-            standoff = 0.04  # Meters toward the base along the approach line.
+            standoff = 0.02  # Meters toward the base along the approach line.
             goal.pose.position.x -= standoff * math.cos(heading)
             goal.pose.position.y -= standoff * math.sin(heading)
             # Point palm +Z horizontally toward the object and +X up.

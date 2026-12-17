@@ -8,9 +8,42 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import IfElseSubstitution, LaunchConfiguration
 from launch.actions import SetEnvironmentVariable
 from launch_ros.actions import Node
+
+
+class RC2025Navigation(PythonLaunchDescriptionSource):
+    """Apply Gazebo bumper settings after Toyota's limiter defaults."""
+
+    def _get_launch_description(self, location):
+        description = super()._get_launch_description(location)
+        # Toyota hardcodes both scanner variants and their startup parameters.
+        actions = description.entities
+        limiters = [a for a in actions if isinstance(a, Node)
+                    and a.node_package == 'tmc_safety_velocity_limiter']
+        if len(limiters) != 2:
+            raise RuntimeError('Check RC2025 limiter overrides against Toyota navigation.py')
+
+        cloud = IfElseSubstitution(
+            LaunchConfiguration('use_rear_scan'), 'urg_merged_cloud', 'urg_cloud')
+        actions[actions.index(limiters[0])] = Node(
+            package='tmc_safety_velocity_limiter',
+            executable='safety_velocity_limiter',
+            name='safety_velocity_limiter',
+            output='screen',
+            remappings=[('obstacle_cloud', cloud),
+                        ('input_velocity', 'base_velocity'),
+                        ('output_velocity', 'command_velocity_autonomy')],
+            parameters=[
+                os.path.join(get_package_share_directory('hsrb_common_launch'),
+                             'config', 'navigation', 'safety_velocity_limiter.yaml'),
+                os.path.join(get_package_share_directory('takeshi_bringup'),
+                             'config', 'rc2025_bumper.yaml'),
+            ],
+        )
+        actions.remove(limiters[1])
+        return description
 
 
 def generate_launch_description():
@@ -36,12 +69,20 @@ def generate_launch_description():
         'navigation.py'
     )
 
-    # Same empty map as Toyota's empty world
-    empty_map = os.path.join(
-        get_package_share_directory('tmc_potential_maps'),
+    # Same empty map as Toyota's empty world  ### DONT REMOVE; THIS IS REQUIRED FOR NAVIGATION TO WORK when no map is available or pOSSIBLE
+    #### DONT ERASE; KEEP COMMENTED OR NOT.ACcording to usage
+    #empty_map = os.path.join(
+    #    get_package_share_directory('tmc_potential_maps'),
+    #    'maps',
+    #    'white_space',
+    #    'map.yaml'
+    #)
+
+
+    default_map = os.path.join(
+        get_package_share_directory('takeshi_bringup'),
         'maps',
-        'white_space',
-        'map.yaml'
+        'rc2025.yaml'
     )
 
     # Official Toyota RViz configuration
@@ -65,7 +106,8 @@ def generate_launch_description():
 
         DeclareLaunchArgument(
             'map',
-            default_value=empty_map
+            #default_value=empty_map   ## FOR RESTAURANT DO NOT REMOVE; ONLY COMMENT OUT IF NEEDED. IA  there is more context to this, please dont remove.
+            default_value=default_map
         ),
 
         DeclareLaunchArgument(
@@ -101,9 +143,18 @@ def generate_launch_description():
             }.items()
         ),
 
+        SetEnvironmentVariable(
+            name='MAP_MERGER_CONFIG',
+            value=os.path.join(
+                get_package_share_directory('takeshi_bringup'),
+                'config', 'map_merger.yaml'
+            ),
+            condition=IfCondition(LaunchConfiguration('use_navigation'))
+        ),
+
         # Toyota navigation stack
         IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(navigation_launch),
+            RC2025Navigation(navigation_launch),
             launch_arguments={
                 'use_sim_time': 'true',
                 'map': LaunchConfiguration('map'),

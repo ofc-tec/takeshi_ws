@@ -14,18 +14,18 @@ def create_detect_object(node, object, location):
     return prepare_detect_object(node, object, location)()
 
 
-def prepare_detect_object(node, object, location):
+def prepare_detect_object(node, object, location, *, name='DetectObject'):
     """Resolve the observation pose and normalize the requested object label."""
     target = observation_target(location)
     if not isinstance(object, str) or not spoken_label(object):
         raise ValueError('detect_object requires a non-empty object name')
-    return partial(_build_detection, node, spoken_label(object), spoken_label(location), target)
+    return partial(_build_detection, node, spoken_label(object), spoken_label(location), target, name)
 
 
-def _build_detection(node, object_name, location, target):
+def _build_detection(node, object_name, location, target, name):
     result = FindDetection(node, object_name, location)
     return py_trees.composites.Sequence(
-        name='DetectObject',
+        name=name,
         memory=True,
         children=[create_observation(node, target), result],
     )

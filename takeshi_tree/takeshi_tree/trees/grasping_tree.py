@@ -41,7 +41,7 @@ def create_grasping_subtree(node, *, target_object=None):
     gripper_backend = _parameter_value(node, "gripper_backend", "controller")
     strategy = _parameter_value(node, "grasp_strategy", "top_down")
     clearance = 0.20
-    default_descent = 0.15 if strategy == "frontal" else 0.10
+    default_descent = 0.15 if strategy == "frontal" else 0.12
     descent = _parameter_value(node, "grasp_descent", default_descent)
     if not target:
         raise ValueError("target_object must be 'any' or a YOLO class label")
