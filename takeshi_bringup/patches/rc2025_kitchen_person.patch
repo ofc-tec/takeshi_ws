@@ -1,0 +1,16 @@
+diff --git a/rto_description/worlds/robotino_gz_rc2025_xarm.sdf b/rto_description/worlds/robotino_gz_rc2025_xarm.sdf
+index 85f91ff..7be647f 100644
+--- a/rto_description/worlds/robotino_gz_rc2025_xarm.sdf
++++ b/rto_description/worlds/robotino_gz_rc2025_xarm.sdf
+@@ -1022,5 +1022,11 @@
+         <falloff>0</falloff>
+       </spot>
+     </light>
++    <include>
++      <uri>file:///home/oscar/gz_models/person_standing</uri>
++      <name>person_standing</name>
++      <static>true</static>
++      <pose>3.05 3.65 0 0 0 3.14159</pose>
++    </include>
+   </world>
+ </sdf>

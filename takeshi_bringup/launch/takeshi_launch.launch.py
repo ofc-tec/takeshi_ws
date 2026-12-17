@@ -49,6 +49,10 @@ def generate_launch_description():
             default_value="true",
             description="Use the simulation clock for the optional behavior tree.",
         ),
+        DeclareLaunchArgument(
+            "walker", default_value="false",
+            description="Add the walking person to RC2025.",
+        ),
         *bringup,
         Node(
             package="takeshi_tree",

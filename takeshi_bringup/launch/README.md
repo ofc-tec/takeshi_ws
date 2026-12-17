@@ -68,3 +68,18 @@ overlays and ROS domain, watch that topic before starting the tree.
 ```bash
 ros2 topic echo /tree/snapshots --qos-durability transient_local
 ```
+
+### RC2025 people
+
+Run `ros2 launch takeshi_bringup takeshi_launch.launch.py walker:=true` to
+enable the looping aisle patrol. The walker is off by default.
+
+The standing person is part of the external Robotino world. For a checkout
+based on `ros2-robotino` commit `8d5b5ff` without the person, apply
+[`rc2025_kitchen_person.patch`](../patches/rc2025_kitchen_person.patch)
+from that repository's root using `git apply`. The patch expects
+`/home/oscar/gz_models/person_standing` from the `src/tmc_wrs_gazebo_world/models`
+directory in [catkin_extras](https://github.com/takeshi-pumas/catkin_extras).
+Include the parent directory in `GZ_SIM_RESOURCE_PATH` for model URI resolution.
+The local simulation uses a simplified cylindrical collision shape (0.25 m
+radius, 1.8 m height) with the original visual mesh.

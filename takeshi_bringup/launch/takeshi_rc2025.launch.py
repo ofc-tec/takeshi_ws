@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import xml.etree.ElementTree as ET
 
 from ament_index_python.packages import get_package_share_directory
 
@@ -9,7 +12,8 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import IfElseSubstitution, LaunchConfiguration
-from launch.actions import SetEnvironmentVariable
+from launch.actions import OpaqueFunction, RegisterEventHandler, SetEnvironmentVariable, SetLaunchConfiguration
+from launch.event_handlers import OnShutdown
 from launch_ros.actions import Node
 
 
@@ -44,6 +48,22 @@ class RC2025Navigation(PythonLaunchDescriptionSource):
         )
         actions.remove(limiters[1])
         return description
+
+
+def _add_walker(context):
+    """Keep the shared world unchanged when launching with the walking actor."""
+    scene = ET.parse(LaunchConfiguration('world').perform(context))
+    config = Path(get_package_share_directory('takeshi_bringup')) / 'config'
+    scene.find('world').append(ET.parse(config / 'rc2025_walker.sdf').find('actor'))
+    directory = TemporaryDirectory(prefix='takeshi_rc2025_')
+    path = Path(directory.name) / 'rc2025.sdf'
+    scene.write(path, encoding='utf-8', xml_declaration=True)
+    return [
+        RegisterEventHandler(OnShutdown(on_shutdown=[
+            OpaqueFunction(function=lambda context: directory.cleanup()),
+        ])),
+        SetLaunchConfiguration("world", str(path)),
+    ]
 
 
 def generate_launch_description():
@@ -129,6 +149,12 @@ def generate_launch_description():
             name='__GLX_VENDOR_LIBRARY_NAME',
             value='nvidia'
         ),
+
+        DeclareLaunchArgument(
+            'walker', default_value='false',
+            description='Add the walking person to RC2025.'
+        ),
+        OpaqueFunction(function=_add_walker, condition=IfCondition(LaunchConfiguration('walker'))),
 
         # Gazebo + Takeshi + controllers + sensors
         IncludeLaunchDescription(
