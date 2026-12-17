@@ -16,6 +16,8 @@ from takeshi_tree.behaviors.report_results import ReportResults
 from takeshi_tree.known_locations import navigation_pose
 from takeshi_tree.trees.count_objects import prepare_count_objects
 from takeshi_tree.trees.detect_object import prepare_detect_object
+from takeshi_tree.trees.find_person import create_find_person
+from takeshi_tree.trees.observe_objects import observation_target
 from takeshi_tree.trees.grasping_tree import ARM_JOINTS, create_grasping_subtree
 
 
@@ -74,8 +76,11 @@ def _prepare_detection(context, object, location):
 
 
 def _prepare_person_detection(context, location):
-    """Check for a YOLO person detection in the requested observation area."""
-    return prepare_detect_object(context.node, 'person', location, name='DetectPerson')
+    """Scan known rooms and retain single-view searches at specific furniture."""
+    if isinstance(location, str) and '_'.join(location.casefold().split()) in context.node.known_locations:
+        room = resolve_navigation_location(context.node.known_locations, location)
+        return partial(create_find_person, context.node, room.replace('_', ' '))
+    return partial(create_find_person, context.node, location, observation_target(location))
 
 
 def _prepare_grasp(context, object):

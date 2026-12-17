@@ -4,7 +4,9 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, TransformStamped
+from tf2_ros import TransformException
+from takeshi_tree.behaviors import human_to_tf
 import py_trees
 import pytest
 from robotino_bts.behaviors.init_blackboard import InitBlackboard
@@ -48,6 +50,31 @@ def node(monkeypatch, tmp_path):
         known_locations={'living_room': {'x': 1, 'y': 0}},
         counting_catalog=load_counting_catalog(objects),
     )
+
+
+@pytest.fixture
+def clock(node, monkeypatch):
+    """Control view deadlines and supply a camera coincident with the base."""
+    now = Mock(return_value=10.0)
+    monkeypatch.setattr(human_to_tf, 'monotonic', now)
+    monkeypatch.setattr(human_to_tf, 'TransformListener', Mock())
+    monkeypatch.setattr(human_to_tf, 'TransformBroadcaster', Mock())
+    transform = TransformStamped()
+    transform.transform.rotation.w = 1.0
+    buffer = Mock()
+    buffer.lookup_transform.return_value = transform
+    monkeypatch.setattr(human_to_tf, 'Buffer', Mock(return_value=buffer))
+    return now
+
+
+def person_frame(*labels):
+    response = YoloDetect.Response(class_names=list(labels), poses=[PoseStamped() for _ in labels])
+    response.detections.header.frame_id = 'camera'
+    response.detections.header.stamp.sec = 12
+    for pose in response.poses:
+        pose.header.frame_id = 'camera'
+        pose.pose.position.x = 2.0
+    return response
 
 
 @pytest.mark.parametrize(
@@ -198,7 +225,7 @@ def test_report_result_after_return(node, blackboard):
     ('detect_person', {'location': 'table'}, 'person'),
 ])
 @pytest.mark.parametrize('found', [True, False])
-def test_detection_reports_observation(node, blackboard, action, args, label, found):
+def test_detection_reports_observation(node, blackboard, clock, action, args, label, found):
     """Object and person presence use the same observation and report path."""
     classes = [label, 'bottle'] if found else ['bottle']
     node.known_locations['gpsr_instruction_point'] = {'x': 0, 'y': 0}
@@ -208,12 +235,13 @@ def test_detection_reports_observation(node, blackboard, action, args, label, fo
         {'action': 'report_results', 'args': {}},
     ]}, node)
     detection, _, report = tree.children
-    assert detection.children[0].name == 'ObserveObjects'
+    assert detection.children[0].name == ('LookForward' if label == 'person' else 'ObserveObjects')
     client = node.create_client.return_value
-    response = YoloDetect.Response(class_names=classes, poses=[PoseStamped() for _ in classes])
-    response.detections.header.frame_id = 'camera'
-    client.call_async.return_value.result.return_value = response
+    client.call_async.return_value.result.return_value = person_frame(*classes)
     detection.tick_once()
+    if label == 'person' and not found:
+        clock.return_value += 4.1
+        detection.tick_once()
     assert detection.status == py_trees.common.Status.SUCCESS
     assert blackboard.get('detection_result') == (label, 'table', found)
     client.call_async.return_value.result.return_value = Mock(success=True)
@@ -309,3 +337,129 @@ def test_ambiguous_room_requires_an_observation_area(node, monkeypatch):
     with pytest.raises(ValueError, match='Ambiguous observation area'):
         count_objects.create_count_objects(node, 'fruit', 'living_room')
     node.create_client.assert_not_called()
+
+
+@pytest.mark.parametrize('hit, views', [(0, 1), (1, 2), (2, 3), (None, 3)])
+def test_find_person_in_kitchen(node, blackboard, clock, hit, views):
+    """Scan only until the first person and report a completed negative search."""
+    node.known_locations.update(kitchen={'x': 1, 'y': 2}, gpsr_instruction_point={'x': 0, 'y': 0})
+    plan = json.loads((Path(__file__).parents[1] / 'examples/gpsr_find_person.json').read_text())
+    _, search, _, report = build_gpsr_tree(plan, node).children
+    client = node.create_client.return_value
+    replies = []
+    for index in range(views):
+        classes = ['PERSON'] if hit == index else ['chair']
+        replies.append(person_frame(*classes))
+    blackboard.set('detection_result', ('person', 'kitchen', True))
+    client.call_async.side_effect = [Mock(result=Mock(return_value=r)) for r in replies + [Mock(success=True)]]
+    search.tick_once()
+    for _ in range(views if hit is None else hit):
+        assert search.status == py_trees.common.Status.RUNNING
+        clock.return_value += 4.1
+        search.tick_once()
+    assert search.status == py_trees.common.Status.SUCCESS
+    assert client.call_async.call_count == views
+    assert blackboard.get('detection_result') == ('person', 'kitchen', hit is not None)
+    report.tick_once()
+    outcome = 'I saw' if hit is not None else 'I did not see'
+    assert client.call_async.call_args.args[0].text == f'{outcome} a person in the kitchen.'
+
+
+def test_find_person_service_error(node, blackboard, clock):
+    """A camera failure must not be reported as an empty room."""
+    search = build_gpsr_tree({'steps': [
+        {'action': 'detect_person', 'args': {'location': 'living room'}},
+    ]}, node)
+    node.create_client.return_value.service_is_ready.return_value = False
+    search.tick_once()
+    assert search.status == py_trees.common.Status.RUNNING
+    clock.return_value += 4.1
+    search.tick_once()
+    assert search.status == py_trees.common.Status.FAILURE
+    assert not blackboard.exists('detection_result')
+
+
+@pytest.mark.parametrize('room, tilt', [('bedroom', 0.0), ('kitchen', 0.0), ('living_room', -0.2)])
+def test_room_observation_areas(node, clock, room, tilt):
+    """Expose each room directly to the planner while keeping person scans level."""
+    area = observe_objects.load_observation_areas()[room]
+    assert area['navigation_location'] == room
+    assert area['capabilities']['detect'] is True
+    assert observe_objects.observation_target(room) == [0.0, tilt]
+    node.known_locations[room] = {'x': 1, 'y': 2}
+    tree = build_gpsr_tree({'steps': [
+        {'action': 'detect_person', 'args': {'location': room}},
+    ]}, node)
+    assert tree.children[0].name == 'FindPerson'
+    assert [call.kwargs['target'] for call in observe_objects.MoveHead.call_args_list] == [
+        [0.0, 0.0], [0.75, 0.0], [-0.75, 0.0],
+    ]
+
+
+def test_human_tf_retries_and_selects_nearest(node, blackboard, clock):
+    leaf = human_to_tf.HumanToTF(node, 'kitchen')
+    frame = person_frame('person', 'chair', 'PERSON', 'person')
+    frame.poses[0].pose.position.x = 4.0
+    frame.poses[1].pose.position.x = 0.1
+    frame.poses[2].pose.position.z = 1.2
+    frame.poses[3].pose.position.x = float('nan')
+    invalid = person_frame('person')
+    invalid.poses[0].header.frame_id = ''
+    client = node.create_client.return_value
+    client.call_async.return_value.result.side_effect = [person_frame(), invalid, frame]
+    base = TransformStamped()
+    base.transform.rotation.w = 1.0
+    world = TransformStamped()
+    world.transform.rotation.w = 1.0
+    world.transform.translation.x = 5.0
+    leaf.frames.buffer.lookup_transform.side_effect = [
+        TransformException('waiting'), base, base, world,
+    ]
+    for _ in range(3):
+        leaf.tick_once()
+        assert leaf.status == py_trees.common.Status.RUNNING
+        leaf.frames.publisher.sendTransform.assert_not_called()
+        clock.return_value += 0.25
+    leaf.tick_once()
+    assert leaf.status == py_trees.common.Status.SUCCESS
+    assert client.call_async.call_count == 3
+    tf = blackboard.get('human_tf')
+    leaf.frames.publisher.sendTransform.assert_called_once_with(tf)
+    assert (tf.header.frame_id, tf.child_frame_id, tf.header.stamp.sec) == ('map', 'human', 12)
+    assert tf.transform.translation.x == 7.0
+    assert tf.transform.translation.z == 1.2
+    assert tf.transform.rotation.w == 1.0
+
+
+def test_human_tf_timeout_cancels_request(node, blackboard, clock):
+    leaf = human_to_tf.HumanToTF(node, 'kitchen')
+    future = node.create_client.return_value.call_async.return_value
+    future.done.return_value = False
+    blackboard.set('human_tf', TransformStamped())
+    leaf.tick_once()
+    assert leaf.status == py_trees.common.Status.RUNNING
+    assert not blackboard.exists('human_tf')
+    clock.return_value += 4.1
+    leaf.tick_once()
+    assert leaf.status == py_trees.common.Status.FAILURE
+    future.cancel.assert_called_once()
+    leaf.frames.publisher.sendTransform.assert_not_called()
+
+
+@pytest.mark.parametrize('number, noun', [(0, 'people'), (1, 'person'), (2, 'people')])
+def test_count_people_as_exact_label(node, blackboard, number, noun):
+    """Use the same exact label advertised to the planner for kitchen counts."""
+    from takeshi_tree.counting_catalog import countable_object_labels
+
+    assert 'person' in countable_object_labels(node.counting_catalog)
+    assert 'person' not in node.counting_catalog['any'].labels
+    tree = build_gpsr_tree({'steps': [
+        {'action': 'count_objects', 'args': {'object': 'person', 'location': 'kitchen'}},
+    ]}, node)
+    client = node.create_client.return_value
+    client.call_async.return_value.result.return_value = person_frame('cup', *(['person'] * number))
+    tree.tick_once()
+    assert tree.status == py_trees.common.Status.SUCCESS
+    client.call_async.assert_called_once()
+    assert blackboard.get('count') == number
+    assert blackboard.get('count_label') == noun

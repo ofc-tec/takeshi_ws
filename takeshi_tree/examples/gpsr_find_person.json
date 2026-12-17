@@ -1,0 +1,9 @@
+{
+  "command": "Go to the kitchen and tell me if you see a person.",
+  "steps": [
+    {"action": "navigate_to", "args": {"location": "kitchen"}},
+    {"action": "detect_person", "args": {"location": "kitchen"}},
+    {"action": "navigate_to", "args": {"location": "gpsr_instruction_point"}},
+    {"action": "report_results", "args": {}}
+  ]
+}

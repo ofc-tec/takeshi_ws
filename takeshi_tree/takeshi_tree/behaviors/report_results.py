@@ -23,7 +23,10 @@ class ReportResults(SayTextBehaviour):
         elif self.bb.exists("detection_result"):
             object_name, location, found = self.bb.detection_result
             outcome = "I saw" if found else "I did not see"
-            self.text = f"{outcome} the {object_name} at the {location}."
+            if object_name == "person" and location != "table":
+                self.text = f"{outcome} a person in the {location}."
+            else:
+                self.text = f"{outcome} the {object_name} at the {location}."
         else:
             self._has_result = False
             self.node.get_logger().error("No observation result to report")

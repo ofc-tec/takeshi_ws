@@ -10,3 +10,27 @@ areas:
       detect: true
       grasp: true
       place: true
+  kitchen:
+    navigation_location: kitchen
+    observation:
+      head_pan: 0.0
+      head_tilt: 0.0
+    capabilities:
+      detect: true
+
+  bedroom:
+    navigation_location: bedroom
+    observation:
+      head_pan: 0.0
+      head_tilt: 0.0
+    capabilities:
+      detect: true
+
+  living_room:
+    navigation_location: living_room
+    # Preserve the previous table view for object searches at this waypoint.
+    observation:
+      head_pan: 0.0
+      head_tilt: -0.2
+    capabilities:
+      detect: true

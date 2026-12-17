@@ -51,7 +51,7 @@ def configure_counting_catalog(node):
     try:
         return load_counting_catalog(Path(objects_file).expanduser())
     except (OSError, ValueError) as error:
-        node.get_logger().warning(f"GPSR counting unavailable: {error}")
+        node.get_logger().warning(f"Competition object catalog unavailable: {error}")
         return {}
 
 
@@ -67,15 +67,21 @@ def resolve_category(catalog, category):
     raise ValueError(f"Unsupported detection category {category!r}")
 
 
+PERSON = CountingCategory("person", "people", frozenset({"person"}))
+
+
 def countable_object_labels(catalog):
-    """Get the competition object labels covered by the counting catalog."""
-    return catalog["any"].labels if "any" in catalog else frozenset()
+    """Expose person to the planner without adding people to generic object counts."""
+    objects = catalog["any"].labels if "any" in catalog else frozenset()
+    return objects | PERSON.labels
 
 
 def resolve_count_object(catalog, object_name):
     """Resolve a single exact label into a counting target."""
     if isinstance(object_name, str):
         label = spoken_label(object_name)
+        if label in (PERSON.singular, PERSON.plural):
+            return PERSON
         if label in countable_object_labels(catalog):
             return CountingCategory(
                 f"object labeled {label}", f"objects labeled {label}", frozenset({label}),
