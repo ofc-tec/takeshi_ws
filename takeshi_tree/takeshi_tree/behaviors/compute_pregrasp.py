@@ -3,7 +3,6 @@ import time
 
 import py_trees
 from geometry_msgs.msg import PointStamped, PoseStamped, Quaternion
-from rclpy.time import Time
 from tf2_geometry_msgs import do_transform_point
 from tf2_ros import TransformException
 from tf_transformations import euler_from_quaternion, quaternion_from_euler
@@ -16,10 +15,10 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
     detection capture through pregrasp computation.
     """
 
-    def __init__(self, node, tf_buffer, clearance, *, strategy="top_down"):
+    def __init__(self, node, frames, clearance, *, strategy="top_down"):
         super().__init__("ComputePregrasp")
         self.node = node
-        self.tf_buffer = tf_buffer
+        self.frames = frames
         self.clearance = clearance
         self.strategy = strategy
         self.bb = self.attach_blackboard_client()
@@ -54,18 +53,7 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
             )
 
     def _select_closest(self):
-        ranked = []
-        for label, candidate in self.candidates:
-            base_tf = self.tf_buffer.lookup_transform(
-                "base_link", candidate.header.frame_id, Time()
-            )
-            point = do_transform_point(candidate, base_tf)
-            distance = math.hypot(point.point.x, point.point.y)
-            ranked.append((distance, label, point))
-
-        closest_distance, closest_label, closest_point = min(
-            ranked, key=lambda candidate: candidate[0]
-        )
+        closest_distance, closest_label, closest_point = self.frames.closest_point(self.candidates)
         self.node.get_logger().info(
             f"Selected {closest_label!r} in base_link at "
             f"({closest_point.point.x:.3f}, {closest_point.point.y:.3f}, "
@@ -82,7 +70,7 @@ class ComputePregrasp(py_trees.behaviour.Behaviour):
         try:
             if self.selected_point is None:
                 self.selected_point = self._select_closest()
-            base_tf = self.tf_buffer.lookup_transform("odom", "base_link", Time())
+            base_tf = self.frames.get_tf("base_link", "odom")
         except TransformException as error:
             if time.monotonic() < self.deadline:
                 return status.RUNNING

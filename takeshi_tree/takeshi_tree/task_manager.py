@@ -13,12 +13,13 @@ from rclpy.parameter import Parameter
 import py_trees
 import py_trees_ros
 
-from takeshi_tree.trees import gpsr, grasping_tree, test_navigation
+from takeshi_tree.trees import follow_human, gpsr, grasping_tree, test_navigation
 from takeshi_tree.counting_catalog import configure_counting_catalog
 from takeshi_tree.known_locations import DEFAULT_KNOWN_LOCATIONS, load_known_locations
 
 
 TREE_FACTORIES = {
+    "follow_human": follow_human.create_behavior_tree,
     "test_navigation": test_navigation.create_behavior_tree,
     "grasping_tree": grasping_tree.create_behavior_tree,
     "gpsr": gpsr.create_behavior_tree,
@@ -125,10 +126,15 @@ def main(args=None):
         executor.add_node(node.tree.node)
 
     try:
+        # Limit tree ticks to 20 Hz without throttling /tf and /clock callbacks.
+        next_tick = time.monotonic()
         while rclpy.ok():
-            executor.spin_once(timeout_sec=0.05)
+            remaining = next_tick - time.monotonic()
+            executor.spin_once(timeout_sec=max(0.0, remaining))
+            if time.monotonic() < next_tick:
+                continue
+            next_tick = time.monotonic() + 0.05
             node.tick_tree()
-            time.sleep(0.05)
     except KeyboardInterrupt:
         pass
     finally:

@@ -1,0 +1,8 @@
+{
+  "command": "Go to the kitchen, find a person and approach them.",
+  "steps": [
+    {"action": "navigate_to", "args": {"location": "kitchen"}},
+    {"action": "detect_person", "args": {"location": "kitchen"}},
+    {"action": "approach_person", "args": {}}
+  ]
+}

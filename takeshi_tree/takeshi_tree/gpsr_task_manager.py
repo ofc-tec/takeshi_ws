@@ -53,8 +53,14 @@ def main(args=None):
         steps = ' -> '.join(step.name for step in sequence.children)
         node.get_logger().info(f'GPSR steps: {steps}')
         reported = False
+        # Limit tree ticks to 20 Hz without throttling /tf and /clock callbacks.
+        next_tick = time.monotonic()
         while rclpy.ok():
-            executor.spin_once(timeout_sec=0.05)
+            remaining = next_tick - time.monotonic()
+            executor.spin_once(timeout_sec=max(0.0, remaining))
+            if time.monotonic() < next_tick:
+                continue
+            next_tick = time.monotonic() + 0.05
             tree.tick()
             if not reported and root.final_status is not None:
                 reported = True
@@ -62,7 +68,6 @@ def main(args=None):
                 if py_trees.blackboard.Blackboard.exists('count'):
                     count = py_trees.blackboard.Blackboard.get('count')
                     node.get_logger().info(f'count = {count}')
-            time.sleep(0.05)
     except (OSError, ValueError, RuntimeError, yaml.YAMLError) as error:
         node.get_logger().error(str(error))
         return 1

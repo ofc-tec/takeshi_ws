@@ -9,11 +9,12 @@ from tf2_ros import TransformException
 from takeshi_tree.behaviors import human_to_tf
 import py_trees
 import pytest
+from takeshi_utils import nav_utils, tf_utils
 from robotino_bts.behaviors.init_blackboard import InitBlackboard
 from robotino_bts.behaviors.yolo_detect import YoloDetectBehaviour
 from robotino_interfaces.srv import YoloDetect
 
-from takeshi_tree.behaviors import move_to_named_pose, navigate_to_known_location
+from takeshi_tree.behaviors import move_to_named_pose
 from takeshi_tree import skill_registry
 from takeshi_tree.behaviors.count_detections import CountDetections
 from takeshi_tree.counting_catalog import load_counting_catalog
@@ -35,7 +36,9 @@ def node(monkeypatch, tmp_path):
     head = Mock(side_effect=lambda name, **kwargs: py_trees.behaviours.Success(name))
     monkeypatch.setattr(observe_objects, 'MoveHead', head)
     monkeypatch.setattr(move_to_named_pose, 'ActionClient', Mock())
-    monkeypatch.setattr(navigate_to_known_location, 'ActionClient', Mock())
+    for resource in ('Buffer', 'TransformListener', 'TransformBroadcaster'):
+        monkeypatch.setattr(tf_utils, resource, Mock())
+    monkeypatch.setattr(nav_utils, 'ActionClient', Mock())
     objects = tmp_path / 'objects.md'
     objects.write_text(
         '# Class fruits (fruit)\n| apple | ![](apple.png) |\n'
@@ -57,13 +60,11 @@ def clock(node, monkeypatch):
     """Control view deadlines and supply a camera coincident with the base."""
     now = Mock(return_value=10.0)
     monkeypatch.setattr(human_to_tf, 'monotonic', now)
-    monkeypatch.setattr(human_to_tf, 'TransformListener', Mock())
-    monkeypatch.setattr(human_to_tf, 'TransformBroadcaster', Mock())
     transform = TransformStamped()
     transform.transform.rotation.w = 1.0
     buffer = Mock()
     buffer.lookup_transform.return_value = transform
-    monkeypatch.setattr(human_to_tf, 'Buffer', Mock(return_value=buffer))
+    monkeypatch.setattr(tf_utils, 'Buffer', Mock(return_value=buffer))
     return now
 
 
@@ -441,6 +442,9 @@ def test_human_tf_timeout_cancels_request(node, blackboard, clock):
     assert not blackboard.exists('human_tf')
     clock.return_value += 4.1
     leaf.tick_once()
+    assert leaf.status == py_trees.common.Status.RUNNING
+    clock.return_value += 11.0
+    leaf.tick_once()
     assert leaf.status == py_trees.common.Status.FAILURE
     future.cancel.assert_called_once()
     leaf.frames.publisher.sendTransform.assert_not_called()
@@ -463,3 +467,159 @@ def test_count_people_as_exact_label(node, blackboard, number, noun):
     client.call_async.assert_called_once()
     assert blackboard.get('count') == number
     assert blackboard.get('count_label') == noun
+
+
+def test_pregrasp_and_person_use_same_frames(node, clock, blackboard):
+    """Grasping uses latest TF while sharing the person's listener."""
+    from takeshi_tree.behaviors.compute_pregrasp import ComputePregrasp
+    from takeshi_utils import get_robot
+
+    person = human_to_tf.HumanToTF(node, 'kitchen')
+    frames = get_robot(node).tf
+    assert person.frames is frames
+    response = person_frame('cup', 'cup')
+    for pose in response.poses:
+        pose.header.stamp.sec = 12
+    response.poses[1].pose.position.x = 0.5
+    blackboard.set('detections_log', [{'classes': ['cup', 'cup'], 'poses': response.poses}])
+    blackboard.set('target_object', 'cup')
+    leaf = ComputePregrasp(node, frames, 0.2)
+    leaf.tick_once()
+    assert leaf.status == py_trees.common.Status.SUCCESS
+    goal = blackboard.get('pregrasp_pose')
+    assert goal.header.frame_id == 'odom'
+    assert goal.pose.position.x == 0.5
+    assert goal.pose.position.z == 0.2
+    tf_utils.TransformListener.assert_called_once()
+
+
+def test_approach_after_detection(node, clock, blackboard):
+    """A positive search sends one standoff goal, even before TF loops back."""
+    from concurrent.futures import Future
+    from rclpy.time import Time
+
+    node.known_locations['kitchen'] = {'x': 1, 'y': 2}
+    node.get_clock.return_value.now.return_value = Time(seconds=13)
+    plan = json.loads((Path(__file__).parents[1] / 'examples/gpsr_approach_person.json').read_text())
+    _, search, approach = build_gpsr_tree(plan, node).children
+    node.create_client.return_value.call_async.return_value.result.return_value = person_frame('person')
+    client = approach.base.client
+    result = Future()
+    handle = Mock(accepted=True)
+    handle.get_result_async.return_value = result
+    client.send_goal_async.return_value.result.return_value = handle
+    search.tick_once()
+    assert search.status == py_trees.common.Status.SUCCESS
+    client.send_goal_async.assert_not_called()
+    approach.tick_once()
+    assert approach.status == py_trees.common.Status.RUNNING
+    goal = client.send_goal_async.call_args.args[0].pose
+    assert goal.header.frame_id == 'map'
+    assert goal.pose.position.x == pytest.approx(0.5)
+    assert goal.pose.orientation.w == pytest.approx(1.0)
+    result.set_result(Mock(status=4, result=Mock(error_code=0)))
+    approach.tick_once()
+    assert approach.status == py_trees.common.Status.SUCCESS
+    client.send_goal_async.assert_called_once()
+    handle.cancel_goal_async.assert_not_called()
+
+
+@pytest.mark.parametrize('case', ['miss', 'missing', 'stale', 'wrong_frame'])
+def test_approach_requires_fresh_person(node, blackboard, case):
+    from rclpy.time import Time
+    from takeshi_tree.behaviors.approach_person import ApproachPerson
+
+    node.get_clock.return_value.now.return_value = Time(seconds=20)
+    target = TransformStamped()
+    target.child_frame_id = 'human'
+    target.header.frame_id = 'odom' if case == 'wrong_frame' else 'map'
+    target.header.stamp.sec = 10 if case == 'stale' else 19
+    target.transform.translation.x = 3.0
+    blackboard.set('detection_result', ('person', 'kitchen', case != 'miss'))
+    if case != 'missing':
+        blackboard.set('human_tf', target)
+    approach = ApproachPerson(node)
+    approach.tick_once()
+    assert approach.status == py_trees.common.Status.FAILURE
+    approach.base.client.send_goal_async.assert_not_called()
+
+
+def test_approach_plan_requires_detection(node):
+    with pytest.raises(ValueError, match='immediately follow detect_person'):
+        build_gpsr_tree({'steps': [{'action': 'approach_person', 'args': {}}]}, node)
+    nav_utils.ActionClient.assert_not_called()
+
+
+@pytest.mark.parametrize('found, nav_status', [(True, 4), (True, 6), (False, 4)])
+@pytest.mark.parametrize('speech_available', [True, False])
+def test_follow_human_once(node, clock, blackboard, monkeypatch, found, nav_status, speech_available):
+    """The standalone tree never drives on a miss or repeats a finished goal."""
+    from rclpy.time import Time
+    from takeshi_tree.task_manager import TREE_FACTORIES
+    from takeshi_tree.trees import follow_human
+
+    monkeypatch.setattr(follow_human, 'MoveToNamedPose',
+                        lambda **kwargs: py_trees.behaviours.Success(name=kwargs['name']))
+    node.get_clock.return_value.now.return_value = Time(seconds=13)
+    node.known_locations = {}
+    node.create_client.return_value.call_async.return_value.result.return_value = (
+        person_frame('person') if found else person_frame('chair')
+    )
+    tts = Mock()
+    tts.wait_for_service.return_value = speech_available
+    tts.call_async.return_value.result.return_value = Mock(success=True)
+    yolo = node.create_client.return_value
+    node.create_client.side_effect = lambda _, name: {'/tts/talk': tts, 'yolo_detect': yolo}[name]
+    blackboard.set('human_tf', TransformStamped())
+    tree = TREE_FACTORIES['follow_human'](node)
+    client = nav_utils.ActionClient.return_value
+    handle = client.send_goal_async.return_value.result.return_value
+    handle.get_result_async.return_value.result.return_value = Mock(status=nav_status, result=Mock(error_code=0))
+    for _ in range(6):
+        tree.tick()
+        clock.return_value += 4.1
+    expected = py_trees.common.Status.SUCCESS if found and nav_status == 4 else py_trees.common.Status.FAILURE
+    assert tree.root.status == expected
+    assert client.send_goal_async.call_count == int(found)
+    assert yolo.call_async.call_count == (1 if found else 3)
+    expected_lines = ['Looking for a person.']
+    expected_lines.append('Human found.' if found else "I couldn't find anyone.")
+    if found and nav_status == 4:
+        expected_lines.append('Waiting for you to move.')
+    spoken = [call.args[0].text for call in tts.call_async.call_args_list]
+    assert spoken == (expected_lines if speech_available else [])
+    assert all(call.args[0].wait for call in tts.call_async.call_args_list)
+
+
+def test_human_tf_accepts_slow_first_inference(node, blackboard, clock):
+    """Reproduce the simulator's 4.5 second first YOLO response."""
+    leaf = human_to_tf.HumanToTF(node, 'kitchen')
+    client = node.create_client.return_value
+    future = client.call_async.return_value
+    future.done.return_value = False
+    leaf.tick_once()
+    clock.return_value += 4.5
+    future.done.return_value = True
+    future.result.return_value = person_frame('person')
+    leaf.tick_once()
+    assert leaf.status == py_trees.common.Status.SUCCESS
+    client.call_async.assert_called_once()
+    leaf.frames.publisher.sendTransform.assert_called_once()
+
+
+def test_human_tf_waits_for_same_image(node, blackboard, clock):
+    """A lagging TF stream should not trigger another YOLO request."""
+    leaf = human_to_tf.HumanToTF(node, 'kitchen')
+    client = node.create_client.return_value
+    client.call_async.return_value.result.return_value = person_frame('person')
+    lookup = leaf.frames.buffer.lookup_transform
+    lag = TransformException('extrapolation into the future')
+    lookup.side_effect = [lag, lag, TransformStamped(), TransformStamped()]
+    for _ in range(2):
+        leaf.tick_once()
+        assert leaf.status == py_trees.common.Status.RUNNING
+        clock.return_value += 0.8
+    leaf.tick_once()
+    assert leaf.status == py_trees.common.Status.SUCCESS
+    client.call_async.assert_called_once()
+    assert all(call.args[2].nanoseconds == 12_000_000_000 for call in lookup.call_args_list)

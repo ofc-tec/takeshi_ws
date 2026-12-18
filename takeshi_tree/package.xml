@@ -8,6 +8,7 @@
   <license>TODO: License declaration</license>
 
   <depend>rclpy</depend>
+  <depend>takeshi_utils</depend>
   <depend>geometry_msgs</depend>
   <depend>nav2_msgs</depend>
   <depend>action_msgs</depend>

@@ -7,7 +7,7 @@ from rclpy.qos import qos_profile_sensor_data
 from robotino_bts.behaviors.init_blackboard import InitBlackboard
 from robotino_bts.behaviors.yolo_detect import YoloDetectBehaviour
 from sensor_msgs.msg import JointState
-from tf2_ros import Buffer, TransformListener
+from takeshi_utils import get_robot
 
 from takeshi_tree.behaviors.compute_pregrasp import ComputePregrasp
 from takeshi_tree.behaviors.move_gripper import MoveGripper
@@ -54,12 +54,11 @@ def create_grasping_subtree(node, *, target_object=None):
     if not 0.0 < descent <= clearance:
         raise ValueError("grasp_descent must be positive and at most 0.20 m")
 
-    tf_buffer = Buffer(node=node)
+    frames = get_robot(node).tf
     seq = py_trees.composites.Sequence(
         name="Grasping",
         memory=True,
     )
-    seq.pregrasp_tf_listener = TransformListener(tf_buffer, node)
 
     move_head = MoveHead(
         name="MoveHead",
@@ -144,7 +143,7 @@ def create_grasping_subtree(node, *, target_object=None):
             child=YoloDetectBehaviour("DetectTarget", node),
             duration=15.0,
         ),
-        ComputePregrasp(node, tf_buffer, clearance, strategy=strategy),
+        ComputePregrasp(node, frames, clearance, strategy=strategy),
         MoveToPose(
             "MoveToPregrasp",
             node,

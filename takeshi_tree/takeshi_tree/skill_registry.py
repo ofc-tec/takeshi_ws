@@ -10,6 +10,7 @@ from xml.etree import ElementTree
 from ament_index_python.packages import get_package_share_directory
 import py_trees
 
+from takeshi_tree.behaviors.approach_person import ApproachPerson
 from takeshi_tree.behaviors.move_to_named_pose import MoveToNamedPose
 from takeshi_tree.behaviors.navigate_to_known_location import NavToKnownLocation
 from takeshi_tree.behaviors.report_results import ReportResults
@@ -27,6 +28,7 @@ class GpsrPlanContext:
 
     node: object
     has_observation: bool = False
+    person_just_detected: bool = False
     previous_destination: str | None = None
 
 
@@ -36,12 +38,14 @@ class Skill:
 
     prepare_step: Callable
     produces_observation: bool = False
+    locates_person: bool = False
     establishes_destination: bool = False
 
     def prepare(self, args, context):
         """Prepare a builder and record the planned effects for later skills."""
         signature(self.prepare_step).bind(context, **args)
         build = self.prepare_step(context, **args)
+        context.person_just_detected = self.locates_person
         context.has_observation |= self.produces_observation
         if not self.establishes_destination:
             context.previous_destination = None
@@ -81,6 +85,12 @@ def _prepare_person_detection(context, location):
         room = resolve_navigation_location(context.node.known_locations, location)
         return partial(create_find_person, context.node, room.replace('_', ' '))
     return partial(create_find_person, context.node, location, observation_target(location))
+
+
+def _prepare_approach(context):
+    if not context.person_just_detected:
+        raise ValueError('approach_person must immediately follow detect_person')
+    return partial(ApproachPerson, context.node)
 
 
 def _prepare_grasp(context, object):
@@ -144,7 +154,8 @@ SKILL_REGISTRY = {
     'navigate_to': Skill(_prepare_navigation, establishes_destination=True),
     'count_objects': Skill(_prepare_count, produces_observation=True),
     'detect_object': Skill(_prepare_detection, produces_observation=True),
-    'detect_person': Skill(_prepare_person_detection, produces_observation=True),
+    'detect_person': Skill(_prepare_person_detection, produces_observation=True, locates_person=True),
+    'approach_person': Skill(_prepare_approach),
     'grasp': Skill(_prepare_grasp),
     'give': Skill(_prepare_give),
     'report_results': Skill(_prepare_report),

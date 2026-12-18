@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import py_trees
 import pytest
+from takeshi_utils import nav_utils, tf_utils
 
 from takeshi_tree.behaviors import move_to_named_pose, navigate_to_known_location
 from takeshi_tree import skill_registry
@@ -20,7 +21,9 @@ def node(monkeypatch):
     """Provide known locations and stub the navigation action client."""
     action_client = Mock()
     monkeypatch.setattr(move_to_named_pose, 'ActionClient', Mock())
-    monkeypatch.setattr(navigate_to_known_location, 'ActionClient', action_client)
+    for resource in ('Buffer', 'TransformListener', 'TransformBroadcaster'):
+        monkeypatch.setattr(tf_utils, resource, Mock())
+    monkeypatch.setattr(nav_utils, 'ActionClient', action_client)
     return Mock(known_locations={'living_room': {'x': 1, 'y': 0}, 'origin': {'x': 0, 'y': 0}})
 
 
@@ -47,7 +50,7 @@ def test_example_plan(node):
     assert isinstance(drive, navigate_to_known_location.NavToKnownLocation)
     assert drive.node is node and drive.location_name == 'living_room'
     assert drive.status == py_trees.common.Status.INVALID
-    drive._client.send_goal_async.assert_not_called()
+    drive.base.client.send_goal_async.assert_not_called()
 
 
 def test_arm_failure_prevents_navigation(node):
@@ -56,7 +59,7 @@ def test_arm_failure_prevents_navigation(node):
     move_to_named_pose.ActionClient.return_value.wait_for_server.return_value = False
     root.tick_once()
     assert root.status == py_trees.common.Status.FAILURE
-    navigate_to_known_location.ActionClient.return_value.wait_for_server.assert_not_called()
+    nav_utils.ActionClient.return_value.server_is_ready.assert_not_called()
 
 
 def test_spoken_location_resolves_to_configured_id(node):
@@ -130,7 +133,7 @@ def test_grasp_subtrees_use_independent_targets_and_reuse_parameters(node, monke
     node.get_parameter.side_effect = parameters.__getitem__
     node.declare_parameter.side_effect = declare
     for name in (
-        'Buffer', 'TransformListener', 'MoveHead', 'YoloDetectBehaviour', 'ComputePregrasp',
+        'MoveHead', 'YoloDetectBehaviour', 'ComputePregrasp',
         'MoveToPose', 'MoveGripper', 'SetJointValues', 'MoveToNamedPose',
     ):
         monkeypatch.setattr(
@@ -170,7 +173,7 @@ def test_invalid_step_prevents_all_construction(node, step, diagnostic):
     with pytest.raises(ValueError, match=f'GPSR step 2.*{diagnostic}'):
         build_gpsr_tree({'steps': [navigation_step('living_room'), step]}, node)
     move_to_named_pose.ActionClient.assert_not_called()
-    navigate_to_known_location.ActionClient.assert_not_called()
+    nav_utils.ActionClient.assert_not_called()
     node.create_publisher.assert_not_called()
     node.create_subscription.assert_not_called()
 
@@ -180,7 +183,7 @@ def test_invalid_pose_prevents_all_construction(node):
     with pytest.raises(ValueError, match="GPSR step 2.*Invalid navigation pose for 'origin'"):
         build_gpsr_tree({'steps': [navigation_step('living_room'), navigation_step('origin')]}, node)
     move_to_named_pose.ActionClient.assert_not_called()
-    navigate_to_known_location.ActionClient.assert_not_called()
+    nav_utils.ActionClient.assert_not_called()
 
 
 @pytest.mark.parametrize('plan', [None, [], {}, {'steps': []}, {'steps': {}}])
