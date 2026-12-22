@@ -25,13 +25,6 @@ sudo apt install \
     ros-jazzy-ros-gz
 ```
 
-Initialize rosdep if necessary:
-
-```bash
-sudo rosdep init
-rosdep update
-```
-
 ## Workspace Structure
 
 The repository is located directly inside `src`:
@@ -86,33 +79,26 @@ git clone https://github.com/ofc-tec/takeshi_ws.git .
 
 For an existing Toyota HSR workspace, preserve the installed source repositories and initialize Git in `src` instead. Do not overwrite the existing packages.
 
-### 3. Install Toyota HSR packages
+### 3. Install Toyota HSR sources and dependencies
 
-Obtain the ROS 2 Jazzy versions of the Toyota HSR repositories from:
-
-https://github.com/hsr-project
-
-Follow Toyota's installation instructions to obtain the required repositories, dependencies, and simulator resources.
-
-The Toyota packages must be available alongside our custom packages inside `~/takeshi_ws/src`.
-
-**The Toyota repositories are intentionally excluded from our Git tracking.**
-
-### 4. Install dependencies
+From `~/takeshi_ws/src` in a fresh terminal, run one command.
 
 ```bash
-cd ~/takeshi_ws
-
-source /opt/ros/jazzy/setup.bash
-
-rosdep install \
-    --from-paths src \
-    --ignore-src \
-    -r -y \
-    --rosdistro jazzy
+bash install_toyota.sh
 ```
 
-### 5. Build
+The installer imports 23 public HTTPS repositories pinned in [toyota.repos](toyota.repos)
+and installs their ROS 2 Jazzy dependencies with rosdep. No GitHub login is
+required for Toyota. Ubuntu may prompt for sudo. The script skips existing
+checkouts and stops on a revision mismatch to preserve local changes.
+
+The simulator setup excludes `hsrb_robot_launch` and `tmc_pgr_camera` with
+`COLCON_IGNORE`. The pins reproduce upstream commits only. Local edits to
+the reference machine's gripper description, simulator control, MoveIt and
+RViz settings are outside the manifest. Dependencies for custom Takeshi and
+Robotino packages are separate.
+
+### 4. Build
 
 ```bash
 cd ~/takeshi_ws
