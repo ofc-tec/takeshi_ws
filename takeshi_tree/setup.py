@@ -25,6 +25,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'pose_check = takeshi_tree.pose_check:main',
             'task_manager = takeshi_tree.task_manager:main',
             'gpsr_task_manager = takeshi_tree.gpsr_task_manager:main',
         ],

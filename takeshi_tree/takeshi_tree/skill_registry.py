@@ -1,7 +1,7 @@
 """Builders for the GPSR skills available to the executor."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from inspect import signature
 from pathlib import Path
@@ -11,6 +11,8 @@ from ament_index_python.packages import get_package_share_directory
 import py_trees
 
 from takeshi_tree.behaviors.approach_person import ApproachPerson
+from takeshi_tree.behaviors.classify_pose import ClassifyPose, LABELS
+from takeshi_tree.behaviors.gpsr_speech import Say, validate_text
 from takeshi_tree.behaviors.move_to_named_pose import MoveToNamedPose
 from takeshi_tree.behaviors.navigate_to_known_location import NavToKnownLocation
 from takeshi_tree.behaviors.report_results import ReportResults
@@ -27,6 +29,7 @@ class GpsrPlanContext:
     """Effects established by preceding plan steps."""
 
     node: object
+    speech_fields: set[str] = field(default_factory=set)
     has_observation: bool = False
     person_just_detected: bool = False
     previous_destination: str | None = None
@@ -40,11 +43,15 @@ class Skill:
     produces_observation: bool = False
     locates_person: bool = False
     establishes_destination: bool = False
+    speech_outputs: tuple[str, ...] = ()
 
     def prepare(self, args, context):
         """Prepare a builder and record the planned effects for later skills."""
         signature(self.prepare_step).bind(context, **args)
         build = self.prepare_step(context, **args)
+        if self.produces_observation:
+            context.speech_fields.difference_update({'count', 'count_label'})
+        context.speech_fields.update(self.speech_outputs)
         context.person_just_detected = self.locates_person
         context.has_observation |= self.produces_observation
         if not self.establishes_destination:
@@ -77,6 +84,12 @@ def _prepare_count(context, location, *, category=None, object=None):
 
 def _prepare_detection(context, object, location):
     return prepare_detect_object(context.node, object, location)
+
+
+def _prepare_pose(context, label):
+    if not isinstance(label, str) or label not in LABELS:
+        raise ValueError(f"expected a pose label from {', '.join(LABELS)}")
+    return partial(ClassifyPose, context.node, label)
 
 
 def _prepare_person_detection(context, location):
@@ -122,6 +135,11 @@ def _prepare_give(context):
     )
 
 
+def _prepare_say(context, text):
+    validate_text(text, context.speech_fields)
+    return partial(Say, context.node, text)
+
+
 def _prepare_report(context):
     if not context.has_observation or context.previous_destination != 'gpsr_instruction_point':
         raise ValueError('requires an observation followed by a return to gpsr_instruction_point')
@@ -151,9 +169,15 @@ def create_navigation(node, location, *, pose=None):
 
 
 SKILL_REGISTRY = {
+    'say': Skill(_prepare_say),
     'navigate_to': Skill(_prepare_navigation, establishes_destination=True),
-    'count_objects': Skill(_prepare_count, produces_observation=True),
+    'count_objects': Skill(
+        _prepare_count, produces_observation=True, speech_outputs=('count', 'count_label'),
+    ),
     'detect_object': Skill(_prepare_detection, produces_observation=True),
+    'classify_pose': Skill(
+        _prepare_pose, produces_observation=True, speech_outputs=('count', 'count_label'),
+    ),
     'detect_person': Skill(_prepare_person_detection, produces_observation=True, locates_person=True),
     'approach_person': Skill(_prepare_approach),
     'grasp': Skill(_prepare_grasp),
@@ -168,10 +192,6 @@ def skill_arguments():
         action: list(signature(skill.prepare_step).parameters)[1:]
         for action, skill in SKILL_REGISTRY.items()
     }
-
-# TODO(student): say
-# Implement speech output and resolve placeholders such as {count}
-# from the blackboard.
 
 # TODO(student): release
 # Implement object release and placement.

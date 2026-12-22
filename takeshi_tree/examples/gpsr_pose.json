@@ -1,0 +1,8 @@
+{
+  "command": "How many people are waving in front of you?",
+  "steps": [
+    {"action": "classify_pose", "args": {"label": "waving"}},
+    {"action": "say", "args": {"text": "I see {count} {count_label}."}}
+  ],
+  "assumptions": []
+}
