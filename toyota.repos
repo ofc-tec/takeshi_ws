@@ -1,0 +1,93 @@
+repositories:
+  hsr_common:
+    type: git
+    url: https://github.com/hsr-project/hsr_common.git
+    version: bad9bb9ddf24aa7a292730c14527d069fe68eac4
+  hsrb_common:
+    type: git
+    url: https://github.com/hsr-project/hsrb_common.git
+    version: c0b8ad5f813f1066b718f24911397d2a7f995cad
+  hsrb_controllers:
+    type: git
+    url: https://github.com/hsr-project/hsrb_controllers.git
+    version: 28c3a5e4977ef200aae784331031bd2084deb78d
+  hsrb_drivers:
+    type: git
+    url: https://github.com/hsr-project/hsrb_drivers.git
+    version: f6c28d84a0b0d487d6957f372212e90076bd5060
+  hsrb_launch:
+    type: git
+    url: https://github.com/hsr-project/hsrb_launch.git
+    version: 5bb417ca9bd1e0345f89a05654e6e70fc30900ef
+  hsrb_manipulation:
+    type: git
+    url: https://github.com/hsr-project/hsrb_manipulation.git
+    version: 6bc42334988a58221c493d8e6d809b24cc56690e
+  hsrb_moveit:
+    type: git
+    url: https://github.com/hsr-project/hsrb_moveit.git
+    version: fd8e55fecf3a1bfec6abe10e9e2b8f8e8e8e8b74
+  hsrb_rosnav:
+    type: git
+    url: https://github.com/hsr-project/hsrb_rosnav.git
+    version: ba865c28b4d9fa093332c30ffbd596ad84691fad
+  hsrb_simulator:
+    type: git
+    url: https://github.com/hsr-project/hsrb_simulator.git
+    version: c868c314e380c1a0352ab3f79f74858e14588d59
+  hsrb_teleop:
+    type: git
+    url: https://github.com/hsr-project/hsrb_teleop.git
+    version: 1ffc942504866ab4f929ed969b4182ad86964ea0
+  tmc_common:
+    type: git
+    url: https://github.com/hsr-project/tmc_common.git
+    version: 9c04a5847656ee2a7ed43249be3c8c767fc2cb27
+  tmc_common_msgs:
+    type: git
+    url: https://github.com/hsr-project/tmc_common_msgs.git
+    version: f26a6ee0a5e904c2a68595c2238f4ecb09f9591b
+  tmc_database:
+    type: git
+    url: https://github.com/hsr-project/tmc_database.git
+    version: 16a6382e9ee17b135a0f479f6baf163a0dea4353
+  tmc_drivers:
+    type: git
+    url: https://github.com/hsr-project/tmc_drivers.git
+    version: cf40f264e239df49c45e41b5441c54f4204f3a0a
+  tmc_gazebo:
+    type: git
+    url: https://github.com/hsr-project/tmc_gazebo.git
+    version: 28da6cfa2d05d3d15d6c879accb84c2aff865e5a
+  tmc_manipulation:
+    type: git
+    url: https://github.com/hsr-project/tmc_manipulation.git
+    version: 530231dd94d754c92d55f7ffa4aa487a189cd6d8
+  tmc_manipulation_base:
+    type: git
+    url: https://github.com/hsr-project/tmc_manipulation_base.git
+    version: feb0c6c0512d6201fd20ab7502ef4869efa76796
+  tmc_manipulation_planner:
+    type: git
+    url: https://github.com/hsr-project/tmc_manipulation_planner.git
+    version: 104d99658f452c8e568e724d1803be9fb2f719c3
+  tmc_navigation:
+    type: git
+    url: https://github.com/hsr-project/tmc_navigation.git
+    version: 0b2ff52daf00a33c8b9c1604b24281100ee1f49b
+  tmc_point_cloud:
+    type: git
+    url: https://github.com/hsr-project/tmc_point_cloud.git
+    version: f19ed1b9d9053f5cd6c695ca5f3f19cb8b2797ed
+  tmc_realtime_control:
+    type: git
+    url: https://github.com/hsr-project/tmc_realtime_control.git
+    version: f2e454dd914b82b7c9810f0f946b7da037204486
+  tmc_teleop:
+    type: git
+    url: https://github.com/hsr-project/tmc_teleop.git
+    version: 5ae3080cb605bb3a14b9a4a45089fc44c457ab61
+  tmc_voice:
+    type: git
+    url: https://github.com/hsr-project/tmc_voice.git
+    version: e839c25529ef94a3063c16cb6d4b0c71a0bb7777
