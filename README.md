@@ -97,7 +97,36 @@ Follow Toyota's installation instructions to obtain the required repositories, d
 The Toyota packages must be available alongside our custom packages inside `~/takeshi_ws/src`.
 
 **The Toyota repositories are intentionally excluded from our Git tracking.**
+cd ~/takeshi_ws/src
 
+for repo in \
+    hsrb_controllers \
+    hsrb_common \
+    hsrb_drivers \
+    hsrb_launch \
+    hsrb_manipulation \
+    hsrb_rosnav \
+    hsrb_simulator \
+    hsrb_moveit \
+    hsrb_teleop \
+    hsr_common \
+    tmc_gazebo \
+    tmc_teleop \
+    tmc_common \
+    tmc_common_msgs \
+    tmc_drivers \
+    tmc_database \
+    tmc_manipulation \
+    tmc_manipulation_base \
+    tmc_manipulation_planner \
+    tmc_point_cloud \
+    tmc_realtime_control \
+    tmc_voice \
+    tmc_navigation
+do
+    git clone -b jazzy \
+        https://github.com/hsr-project/$repo.git || break
+done
 ### 4. Install dependencies
 
 ```bash
