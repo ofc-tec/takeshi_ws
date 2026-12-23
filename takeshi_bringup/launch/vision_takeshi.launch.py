@@ -1,6 +1,8 @@
 from pathlib import Path
 
 from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
@@ -18,7 +20,13 @@ def generate_launch_description():
         "use_sim_time": True,
     }
 
+    medium_pose = Path.home() / "takeshi_ws" / "yolo11m-pose.pt"
     return LaunchDescription([
+        DeclareLaunchArgument(
+            "pose_model",
+            default_value=str(medium_pose) if medium_pose.is_file() else "yolo11n-pose.pt",
+            description="Ultralytics pose weights for /pose_detect",
+        ),
 
         Node(
             package="known_locations_tf_server",
@@ -89,6 +97,6 @@ def generate_launch_description():
             executable="pose_service_node",
             name="pose_service_node",
             output="screen",
-            parameters=[camera_params],
+            parameters=[camera_params, {"model_path": LaunchConfiguration("pose_model")}],
         ),
     ])
