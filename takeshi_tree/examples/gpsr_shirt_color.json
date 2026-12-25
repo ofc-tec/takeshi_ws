@@ -1,0 +1,8 @@
+{
+  "command": "What color is my shirt?",
+  "steps": [
+    {"action": "get_shirt_color", "args": {}},
+    {"action": "say", "args": {"text": "{shirt_report}"}}
+  ],
+  "assumptions": ["The operator is the only person in view."]
+}

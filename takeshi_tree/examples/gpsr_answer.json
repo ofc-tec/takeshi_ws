@@ -1,0 +1,10 @@
+{
+  "command": "answer the question of the person raising their right arm in the kitchen",
+  "steps": [
+    {"action": "navigate_to", "args": {"location": "kitchen"}},
+    {"action": "find_person_by_attributes", "args": {"location": "kitchen", "gesture": "raising_right_arm"}},
+    {"action": "ask", "args": {"prompt": "What is your question?"}},
+    {"action": "answer", "args": {}}
+  ],
+  "assumptions": ["The person is visible in one of the three views and within speaking distance at the kitchen waypoint."]
+}

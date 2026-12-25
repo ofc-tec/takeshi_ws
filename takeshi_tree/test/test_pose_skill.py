@@ -59,3 +59,16 @@ def test_pose_to_speech(plan):
     assert client.call_async.return_value.cancelled()
     assert not pose.bb.exists('count')
     assert not pose.bb.exists('pose_results')
+
+
+def test_require_pose_stops_dialogue_without_match():
+    node = Mock()
+    root = build_gpsr_tree({'steps': [
+        {'action': 'require_pose', 'args': {'label': 'raising_right_arm'}},
+        {'action': 'ask', 'args': {'prompt': 'What is your question?'}},
+    ]}, node)
+    client = node.create_client.return_value
+    client.call_async.return_value.result.return_value = PoseDetect.Response(success=True)
+    root.tick_once()
+    assert root.status == Status.FAILURE
+    client.call_async.assert_called_once()

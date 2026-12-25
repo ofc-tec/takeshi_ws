@@ -191,3 +191,49 @@ def test_empty_or_malformed_plan(node, plan):
     """Reject plans without a usable steps array."""
     with pytest.raises(ValueError, match='GPSR plan'):
         build_gpsr_tree(plan, node)
+
+
+def test_guide_person(node, monkeypatch):
+    """Guide from the pickup point with one search and a spoken invitation."""
+    monkeypatch.setattr("takeshi_tree.behaviors.move_head.ActionClient", Mock())
+    assert skill_arguments()['guide_person'] == ['destination', 'top_color']
+    root = build_gpsr_tree({'steps': [
+        navigation_step('origin'),
+        {'action': 'guide_person', 'args': {'destination': 'Living Room'}},
+    ]}, node)
+    pickup, guide = root.children
+    assert pickup.name == 'NavigateTo_origin'
+    assert guide.memory
+    search, approach, invitation, navigation = guide.children
+    assert search.name == 'FindPerson'
+    assert isinstance(approach, skill_registry.ApproachPerson)
+    assert invitation.template == 'Please follow me.'
+    assert navigation.name == 'NavigateTo_living_room'
+
+
+def test_guide_rejects_unknown_destination(node):
+    """Reject an invalid destination before starting the search."""
+    with pytest.raises(ValueError, match='unknown navigation location'):
+        build_gpsr_tree({'steps': [
+            {'action': 'guide_person', 'args': {'destination': 'unknown'}},
+        ]}, node)
+
+
+@pytest.mark.parametrize('color,allowed', [('white', True), ('blue', False), ('unknown', False)])
+def test_white_shirt_escort(node, monkeypatch, color, allowed):
+    """Only a confirmed color match may advance to approach."""
+    monkeypatch.setattr('takeshi_tree.behaviors.move_head.ActionClient', Mock())
+    node.known_locations['kitchen'] = {'x': 2, 'y': 1}
+    root = build_gpsr_tree({'steps': [
+        navigation_step('kitchen'),
+        {'action': 'guide_person', 'args': {'destination': 'living_room', 'top_color': 'white'}},
+    ]}, node)
+    search, localized, inspect, check, approach, invite, drive = root.children[1].children
+    assert search.name == 'FindPerson'
+    assert isinstance(inspect, skill_registry.GetShirtColor)
+    assert isinstance(approach, skill_registry.ApproachPerson)
+    assert drive.name == 'NavigateTo_living_room'
+    inspect.bb.shirt_color = color
+    check.tick_once()
+    assert (check.status == py_trees.common.Status.SUCCESS) == allowed
+    inspect.bb.unset('shirt_color')

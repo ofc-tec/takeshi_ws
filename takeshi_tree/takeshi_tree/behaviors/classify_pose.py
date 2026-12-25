@@ -22,10 +22,11 @@ LABELS = {
 class ClassifyPose(py_trees.behaviour.Behaviour):
     """Store all classifications and count people matching one GPSR label."""
 
-    def __init__(self, node, label):
+    def __init__(self, node, label, *, require_match=False):
         super().__init__(f'ClassifyPose_{label}')
         self.node = node
         self.label = label
+        self.require_match = require_match
         self.client = get_robot(node).service_client(PoseDetect, '/pose_detect')
         self.future = None
         self.bb = self.attach_blackboard_client()
@@ -60,6 +61,8 @@ class ClassifyPose(py_trees.behaviour.Behaviour):
         noun = 'person' if count == 1 else 'people'
         self.bb.count_label = f'{noun} {LABELS[self.label]}'
         self.node.get_logger().info(f'Counted {count} {self.bb.count_label}')
+        if self.require_match and not count:
+            return Status.FAILURE
         return Status.SUCCESS
 
     def terminate(self, new_status):

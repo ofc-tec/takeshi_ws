@@ -52,6 +52,13 @@ def generate_launch_description():
             }],
         ),
 
+        Node(
+            package="takeshi_vlm",
+            executable="ask_image",
+            output="screen",
+            parameters=[{"image_topic": image_topic, "use_sim_time": True}],
+        ),
+
         # YOLO object detection
         Node(
             package="vision",

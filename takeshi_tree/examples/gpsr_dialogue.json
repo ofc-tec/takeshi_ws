@@ -1,0 +1,8 @@
+{
+  "command": "Ask my name and repeat what you heard.",
+  "steps": [
+    {"action": "listen", "args": {"prompt": "What is your name?"}},
+    {"action": "say", "args": {"text": "I heard {speech_last_text}."}}
+  ],
+  "assumptions": []
+}

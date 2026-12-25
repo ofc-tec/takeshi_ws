@@ -1,0 +1,10 @@
+{
+  "command": "Find the person wearing a red sweater in the kitchen.",
+  "steps": [
+    {"action": "navigate_to", "args": {"location": "kitchen"}},
+    {"action": "find_person_by_attributes", "args": {"location": "kitchen", "top_color": "red", "top_type": "sweater", "require_match": false}},
+    {"action": "navigate_to", "args": {"location": "gpsr_instruction_point"}},
+    {"action": "say", "args": {"text": "{search_report}"}}
+  ],
+  "assumptions": []
+}

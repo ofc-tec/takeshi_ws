@@ -17,7 +17,7 @@ class _ReportEmptyView(py_trees.decorators.Decorator):
         return self.decorated.status
 
 
-def create_find_person(node, location, target=None):
+def create_find_person(node, location, target=None, *, observe=None):
     """Scan rooms or use one configured view at furniture."""
     search = py_trees.composites.Sequence(name='FindPerson', memory=True)
     views = [('Forward', target)] if target is not None else [
@@ -31,7 +31,9 @@ def create_find_person(node, location, target=None):
                 observe_objects.MoveHead(
                     name='MoveHead', node=node, target=angles, server_wait_sec=0.0,
                 ),
-                _ReportEmptyView(name='ObservePeople', child=HumanToTF(node, location)),
+                observe() if observe else _ReportEmptyView(
+                    name='ObservePeople', child=HumanToTF(node, location),
+                ),
             ],
         )
         if direction == 'Forward':

@@ -1,0 +1,8 @@
+{
+  "command": "Describe the person in front of you.",
+  "steps": [
+    {"action": "scan_person", "args": {}},
+    {"action": "say", "args": {"text": "{person_report}"}}
+  ],
+  "assumptions": ["One person is visible in the head camera."]
+}

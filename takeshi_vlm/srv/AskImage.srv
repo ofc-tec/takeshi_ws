@@ -1,0 +1,9 @@
+string question
+# Leave image.data empty to capture the next frame from image_topic.
+sensor_msgs/Image image
+# Gate on one person with visible shoulders. False for general scene queries.
+bool require_single_person
+---
+bool success
+string answer
+string error
