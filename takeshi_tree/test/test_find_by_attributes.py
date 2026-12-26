@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
+from geometry_msgs.msg import TransformStamped
 import py_trees
 from py_trees.common import Status
 import pytest
@@ -35,8 +36,12 @@ def test_invalid(node, filters):
 def test_contract(node):
     plan = json.loads((Path(__file__).parents[1] / 'examples/gpsr_find_by_attributes.json').read_text())
     prepare_gpsr_plan(plan, node)
-    with pytest.raises(ValueError, match='immediately follow'):
-        prepare_gpsr_plan({'steps': [step(face_id='Ana'), {'action': 'approach_person', 'args': {}}]}, node)
+    approach = {'action': 'approach_person', 'args': {}}
+    prepare_gpsr_plan({'steps': [step(face_id='Ana'), approach]}, node)
+    guide = {'action': 'guide_person', 'args': {'destination': 'kitchen'}}
+    for action in (approach, guide):
+        with pytest.raises(ValueError):
+            prepare_gpsr_plan({'steps': [step(face_id='Ana', require_match=False), action]}, node)
     with pytest.raises(ValueError, match='person_report'):
         prepare_gpsr_plan({'steps': [step(face_id='Ana', require_match=False),
                                     {'action': 'say', 'args': {'text': '{person_report}'}}]}, node)
@@ -62,6 +67,20 @@ def test_all_filters():
 ])
 def test_views(monkeypatch, node, views, required, status, expected):
     seen = []
+    class Detector(py_trees.behaviour.Behaviour):
+        def __init__(self, node, location, collect):
+            super().__init__('Detect')
+            assert collect
+            self.location = location
+            self.frames = Mock()
+
+        def update(self):
+            py_trees.blackboard.Blackboard.unset('human_tf')
+            self.candidates = [TransformStamped(child_frame_id='human_0')]
+            return Status.SUCCESS
+
+    monkeypatch.setattr(search, 'HumanToTF', Detector)
+    monkeypatch.setattr(search, 'gaze', lambda *_: (0., 0.))
 
     class Scan(py_trees.behaviour.Behaviour):
         def __init__(self, node, **options):
@@ -72,7 +91,7 @@ def test_views(monkeypatch, node, views, required, status, expected):
             color = views[len(seen)]
             seen.append(color)
             if not isinstance(color, str):
-                self.people_count = color
+                self.unmatched = color is not None
                 return Status.FAILURE
             py_trees.blackboard.Blackboard.set('person_scan', {'clothing': {'top_color': color}})
             py_trees.blackboard.Blackboard.set('person_report', color)
@@ -88,3 +107,59 @@ def test_views(monkeypatch, node, views, required, status, expected):
         report = py_trees.blackboard.Blackboard.get('search_report')
         assert ('found a match' in report) == ('red' in seen)
         assert py_trees.blackboard.Blackboard.exists('person_scan') == ('red' in seen)
+
+
+def test_escort_second_candidate(node, monkeypatch):
+    from geometry_msgs.msg import PoseStamped
+    from std_msgs.msg import Header
+    from robotino_interfaces.srv import YoloDetect
+    from takeshi_tree.behaviors.approach_person import ApproachPerson
+    from takeshi_utils import get_robot
+
+    monkeypatch.setattr('takeshi_tree.behaviors.move_head.ActionClient', Mock())
+    monkeypatch.setattr(observe_objects, 'MoveHead', lambda **kw: py_trees.behaviours.Success('Head'))
+    node.known_locations['bedroom'] = {'x': 1, 'y': 0}
+    robot = get_robot(node)
+    robot.tf = Mock()
+    robot.base = Mock()
+    monkeypatch.setattr('takeshi_tree.behaviors.move_to_named_pose.ActionClient', Mock())
+    robot.tf.transform_point.side_effect = lambda point, *a, **kw: point
+    robot.tf.get_tf.return_value = TransformStamped()
+    poses = [PoseStamped(), PoseStamped()]
+    for i, pose in enumerate(poses):
+        pose.header.frame_id = 'camera'
+        pose.pose.position.x = float(i+1)
+    header = Header(frame_id='camera')
+    header.stamp.sec = 1
+    robot.service_client(YoloDetect,
+                         'yolo_detect').call_async.return_value.result.return_value = Mock(
+        class_names=['person', 'person'], poses=poses, detections=Mock(header=header))
+    seen = []
+
+    class Scan(py_trees.behaviour.Behaviour):
+        def __init__(self, node, **options):
+            super().__init__('Scan')
+            assert options == {'use_face': False, 'use_clothing': False}
+
+        def update(self):
+            seen.append(self.target.child_frame_id)
+            gestures = ['raising_left_arm'] if self.target.child_frame_id == 'human_1' else []
+            py_trees.blackboard.Blackboard.set('person_scan', {'gestures': gestures})
+            py_trees.blackboard.Blackboard.set('person_report', 'match')
+            return Status.SUCCESS
+
+    monkeypatch.setattr(search, 'ScanPerson', Scan)
+    plan = json.loads((Path(__file__).parents[1] / 'examples/gpsr_escort.json').read_text())
+    _, find, guide = build_gpsr_tree(plan, node).children
+    for _ in range(8):
+        find.tick_once()
+        if find.status != Status.RUNNING:
+            break
+    assert find.status == Status.SUCCESS
+    assert seen == ['human_0', 'human_1']
+    assert isinstance(guide.children[0], ApproachPerson)
+    robot.base.move_d_to = Mock()
+    guide.children[0].initialise()
+    snapshot = robot.base.move_d_to.call_args.kwargs['snapshot']
+    assert snapshot.child_frame_id == 'human'
+    assert snapshot.transform.translation.x == 2.

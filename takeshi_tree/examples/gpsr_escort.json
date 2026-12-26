@@ -1,0 +1,8 @@
+{
+  "command": "Escort the person raising their left arm from the bedroom to the kitchen.",
+  "steps": [
+    {"action": "navigate_to", "args": {"location": "bedroom"}},
+    {"action": "find_person_by_attributes", "args": {"location": "bedroom", "gesture": "raising_left_arm", "require_match": true}},
+    {"action": "guide_person", "args": {"destination": "kitchen"}}
+  ]
+}

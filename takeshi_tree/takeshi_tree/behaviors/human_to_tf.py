@@ -1,4 +1,4 @@
-"""Localize the nearest YOLO person during a bounded, stationary head view."""
+"""Localize one or all YOLO people during a bounded, stationary head view."""
 
 import math
 from time import monotonic
@@ -15,10 +15,11 @@ from tf2_ros import TransformException
 class HumanToTF(py_trees.behaviour.Behaviour):
     """Retry YOLO and TF without blocking tree ticks or moving the head."""
 
-    def __init__(self, node, location, timeout_sec=4.0):
+    def __init__(self, node, location, timeout_sec=4.0, *, collect=False):
         super().__init__('HumanToTF')
         self.node = node
         self.location = location
+        self.collect = collect
         self.timeout_sec = timeout_sec
         robot = get_robot(node)
         self.frames = robot.tf
@@ -28,7 +29,7 @@ class HumanToTF(py_trees.behaviour.Behaviour):
             self.bb.register_key(key, Access.WRITE)
         self.future = None
 
-    def _closest(self, response):
+    def _localize(self, response):
         # YOLO stamps poses at inference completion. Use the source image time
         # for both transforms so subsequent head motion cannot shift the target.
         stamp = response.detections.header.stamp
@@ -43,18 +44,25 @@ class HumanToTF(py_trees.behaviour.Behaviour):
             candidates.append((label, PointStamped(header=pose.header, point=p)))
         if not candidates:
             return None
+        if self.collect:
+            return [self._snapshot(point, when, stamp, f'human_{i}')
+                    for i, (_, point) in enumerate(candidates)]
         _, _, nearest = self.frames.closest_point(candidates, when=when)
+        return self._snapshot(nearest, when, stamp, 'human')
+
+    def _snapshot(self, nearest, when, stamp, name):
         position = self.frames.transform_point(nearest, 'map', when=when).point
         result = TransformStamped()
         result.header.frame_id = 'map'
         result.header.stamp = stamp
-        result.child_frame_id = 'human'
+        result.child_frame_id = name
         translation = result.transform.translation
         translation.x, translation.y, translation.z = position.x, position.y, position.z
         result.transform.rotation.w = 1.0
         return result
 
     def initialise(self):
+        self.candidates = []
         self.bb.unset('human_tf')
         self.bb.unset('detection_result')
         self.deadline = monotonic() + self.timeout_sec
@@ -121,7 +129,7 @@ class HumanToTF(py_trees.behaviour.Behaviour):
             self.tf_retry_until = max(self.deadline, now + 2.0)
 
         try:
-            target = self._closest(self.pending)
+            target = self._localize(self.pending)
         except TransformException as error:
             self.problem = str(error)
             return Status.RUNNING
@@ -130,6 +138,11 @@ class HumanToTF(py_trees.behaviour.Behaviour):
             self.problem = 'person without valid depth'
             return Status.RUNNING
 
+        if self.collect:
+            self.candidates = target
+            for candidate in target:
+                self.frames.publish_tf(candidate)
+            return Status.SUCCESS
         self.frames.publish_tf(target)
         self.bb.human_tf = target
         self.bb.detection_result = ('person', self.location, True)

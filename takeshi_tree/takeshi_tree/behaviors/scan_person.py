@@ -9,7 +9,9 @@ import py_trees
 from py_trees.common import Access, Status
 from rclpy.qos import qos_profile_sensor_data
 from robotino_interfaces.srv import FaceRecog, PoseDetect
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import CameraInfo, Image
+from tf2_ros import TransformException
+from takeshi_tree.behaviors.person_target import clothing_crop, project, select_pose
 from takeshi_vlm.srv import AskImage
 
 from takeshi_tree.behaviors.classify_pose import LABELS
@@ -37,22 +39,23 @@ def clothing(text):
             next(iter(types)) if len(types) == 1 else None)
 
 
-def identify(face, pose):
-    """FaceRecog has no stamp. Require one match around the pose nose."""
+def identify(face, pose, index=0):
+    """Only accept a unique face box enclosing the selected nose."""
     if face is None or not (len(face.name_response) == len(face.confidence)
-                            == len(face.bounding_boxes) == 1):
+                            == len(face.bounding_boxes)):
         return None, None
-    name = face.name_response[0].strip()
-    confidence = face.confidence[0]
-    if not name or name.casefold() == 'unknown' or not 0 < confidence <= 1:
+    x, y = pose.keypoints[index*34:index*34+2]
+    if not (isfinite(x) and isfinite(y) and x > 0 and y > 0):
         return None, None
-    x, y = pose.keypoints[:2]
-    box = face.bounding_boxes[0]
-    center = box.center.position
-    if (isfinite(x) and isfinite(y) and x > 0 and y > 0
-            and abs(x - center.x) < box.size_x / 2
-            and abs(y - center.y) < box.size_y / 2):
-        return name, confidence
+    matches = []
+    for name, confidence, box in zip(face.name_response, face.confidence, face.bounding_boxes):
+        center = box.center.position
+        if abs(x-center.x) < box.size_x/2 and abs(y-center.y) < box.size_y/2:
+            matches.append((name.strip(), confidence))
+    if len(matches) == 1:
+        name, confidence = matches[0]
+        if name and name.casefold() != 'unknown' and 0 < confidence <= 1:
+            return name, confidence
     return None, None
 
 
@@ -74,13 +77,20 @@ class ScanPerson(py_trees.behaviour.Behaviour):
             self.clients['vlm'] = node.create_client(AskImage, '/vlm/ask_image')
         # Keep recent frames while the pose server processes its snapshot.
         self.frames = deque(maxlen=12)
-        self.sub = None
+        self.sub = self.info_sub = self.target = None
         self.pending = {}
 
     def initialise(self):
         for key in ('person_scan', *FIELDS):
             self.bb.unset(key)
         self.people_count = None
+        self.unmatched = False
+        self.info = None
+        if self.target is not None:
+            self.info_sub = self.node.create_subscription(
+                CameraInfo, '/head_rgbd_sensor/depth_registered/camera_info',
+                lambda info: setattr(self, 'info', info), qos_profile_sensor_data,
+            )
         self.person = self.pose = self.face = None
         self.top = (None, None)
         self.deadline = monotonic() + 30
@@ -92,6 +102,9 @@ class ScanPerson(py_trees.behaviour.Behaviour):
         if self.sub is not None:
             self.node.destroy_subscription(self.sub)
             self.sub = None
+        if self.info_sub is not None:
+            self.node.destroy_subscription(self.info_sub)
+            self.info_sub = None
         self.frames.clear()
 
     def optional(self, key, request, timeout):
@@ -105,8 +118,10 @@ class ScanPerson(py_trees.behaviour.Behaviour):
         try:
             if self.person is None:
                 if monotonic() >= self.deadline:
-                    raise TimeoutError('No fresh camera frame or pose response')
+                    raise TimeoutError('Missing fresh RGB, camera calibration, pose or stamped TF')
                 if 'pose' not in self.pending:
+                    if self.target is not None and self.info is None:
+                        return Status.RUNNING
                     if not self.frames or not self.clients['pose'].service_is_ready():
                         return Status.RUNNING
                     self.first_stamp = self.frames[0].header.stamp
@@ -119,21 +134,35 @@ class ScanPerson(py_trees.behaviour.Behaviour):
                 if not future.done():
                     return Status.RUNNING
                 self.pose = future.result()
-                del self.pending['pose']
                 stamp = self.pose.header.stamp
                 if ((stamp.sec, stamp.nanosec) <
                         (self.first_stamp.sec, self.first_stamp.nanosec)):
                     raise ValueError('Pose predates the current scan')
                 people = classify(self.pose)
                 self.people_count = len(people)
-                if len(people) != 1:
+                if self.target is not None:
+                    try:
+                        pixel = project(self.tf, self.target, self.info, stamp)
+                    except TransformException:
+                        # Retain the same pose response until stamped TF arrives.
+                        return Status.RUNNING
+                    index = select_pose(self.pose, pixel)
+                    if index is None:
+                        self.unmatched = True
+                        return Status.FAILURE
+                    self.person = people[index]
+                elif len(people) != 1:
                     raise ValueError(f'Expected one visible person, detected {len(people)}')
-                self.person = people[0]
+                else:
+                    self.person = people[0]
+                del self.pending['pose']
                 frame = next((f for f in self.frames if f.header == self.pose.header), None)
                 self.release_camera()
+                if frame is not None and self.target is not None and 'vlm' in self.clients:
+                    frame = clothing_crop(frame, self.pose, self.person.index)
                 if 'vlm' in self.clients and frame is not None and (stamp.sec or stamp.nanosec):
                     self.optional('vlm', AskImage.Request(
-                        image=frame, question=QUESTION, require_single_person=True,
+                        image=frame, question=QUESTION, require_single_person=self.target is None,
                     ), 120)
                 elif 'vlm' in self.clients:
                     self.node.get_logger().warning('No matching RGB frame for clothing')
@@ -164,7 +193,7 @@ class ScanPerson(py_trees.behaviour.Behaviour):
             return Status.FAILURE
 
     def publish(self):
-        name, confidence = identify(self.face, self.pose)
+        name, confidence = identify(self.face, self.pose, self.person.index)
         posture = self.person.posture
         # A raised wrist in a still image does not establish waving motion.
         gestures = [g for g in self.person.gestures if g != 'waving']

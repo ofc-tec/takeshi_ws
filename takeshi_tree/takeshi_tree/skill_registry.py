@@ -37,6 +37,7 @@ class GpsrPlanContext:
     after_say: bool = False
     has_observation: bool = False
     person_just_detected: bool = False
+    attribute_search: bool | None = None
     previous_destination: str | None = None
 
 
@@ -47,6 +48,7 @@ class Skill:
     prepare_step: Callable
     produces_observation: bool = False
     locates_person: bool = False
+    selects_by_attributes: bool = False
     establishes_destination: bool = False
     speaks: bool = False
     speech_outputs: tuple[str, ...] = ()
@@ -60,7 +62,10 @@ class Skill:
             context.speech_fields.discard('search_report')
             context.speech_fields.difference_update({'count', 'count_label'})
         context.speech_fields.update(self.speech_outputs)
-        context.person_just_detected = self.locates_person
+        context.attribute_search = None
+        if self.selects_by_attributes:
+            context.attribute_search = args.get('require_match', True)
+        context.person_just_detected = self.locates_person or context.attribute_search is True
         context.has_observation |= self.produces_observation
         if not self.establishes_destination:
             context.previous_destination = None
@@ -88,13 +93,17 @@ def _prepare_navigation(context, location):
 
 def _prepare_guide(context, destination, *, top_color=None):
     """Inspect one detected person before approaching the saved position."""
-    # TODO: Support garment type for guiding.
+    selected = context.attribute_search
+    if selected is False:
+        raise ValueError('guide_person requires require_match=true after attribute search')
+    if selected and top_color is not None:
+        raise ValueError('Include top_color in the preceding attribute search')
     color = validate_filters(top_color=top_color).get('top_color') if top_color is not None else None
     navigate = _prepare_navigation(context, destination)
     node = context.node
 
     def build():
-        steps = [create_find_person(node, 'current location')]
+        steps = [] if selected else [create_find_person(node, 'current location')]
         if color:
             steps.extend([
                 py_trees.behaviours.CheckBlackboardVariableExists(
@@ -155,7 +164,7 @@ def _prepare_attribute_search(context, location, *, face_id=None, posture=None, 
 
 def _prepare_approach(context):
     if not context.person_just_detected:
-        raise ValueError('approach_person must immediately follow detect_person')
+        raise ValueError('approach_person must immediately follow detect_person or a required attribute search')
     return partial(ApproachPerson, context.node)
 
 
@@ -251,7 +260,8 @@ def create_navigation(node, location, *, pose=None):
 SKILL_REGISTRY = {
     'say': Skill(_prepare_say, speaks=True),
     'find_person_by_attributes': Skill(
-        _prepare_attribute_search, produces_observation=True, speech_outputs=('search_report',),
+        _prepare_attribute_search, produces_observation=True, selects_by_attributes=True,
+        speech_outputs=('search_report',),
     ),
     'scan_person': Skill(_prepare_scan_person, speech_outputs=SCAN_FIELDS),
     'get_shirt_color': Skill(_prepare_shirt_color, speech_outputs=('shirt_color', 'shirt_report')),

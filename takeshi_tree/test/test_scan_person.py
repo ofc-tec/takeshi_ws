@@ -114,3 +114,54 @@ def test_stale_pose(scene):
     scan.tick_once()
     assert scan.status == Status.FAILURE
     assert not scan.bb.exists('person_scan')
+
+
+def test_targeted_scan_with_two_people(scene):
+    from geometry_msgs.msg import PointStamped, TransformStamped
+    from sensor_msgs.msg import CameraInfo
+
+    scan, _, futures, _, pose, face = scene
+    scan.stop(Status.INVALID)
+    scan.target = TransformStamped()
+    scan.tf = Mock()
+    center = PointStamped()
+    center.point.z = 2.
+    scan.tf.transform_point.return_value = center
+    scan.tick_once()
+    scan.info = CameraInfo(width=200, height=180, k=[100., 0., 50., 0., 100., 60., 0., 0., 1.])
+    frame = Image(header=pose.header, width=200, height=180, encoding='rgb8',
+                  step=600, data=bytes(600*180))
+    scan.frames.append(frame)
+    other = list(pose.keypoints)
+    for i in range(0, len(other), 2):
+        if other[i]:
+            other[i] += 100
+    other[20:22] = [150., 75.]
+    pose.keypoints = other + list(pose.keypoints)
+    pose.num_people = 2
+    box = BoundingBox2D(size_x=30., size_y=30.)
+    box.center.position.x, box.center.position.y = 150., 20.
+    face.bounding_boxes.insert(0, box)
+    face.name_response.insert(0, 'Bob')
+    face.confidence = [0.9, 0.8]
+    scan.tick_once()
+    futures['pose'].set_result(pose)
+    futures['face'].set_result(face)
+    scan.tick_once()
+    request = scan.clients['vlm'].call_async.call_args.args[0]
+    assert 0 < request.image.width < frame.width
+    assert request.image.header == frame.header
+    futures['vlm'].set_result(AskImage.Response(success=True, answer='red blouse'))
+    scan.tick_once()
+    assert scan.status == Status.SUCCESS
+    assert scan.bb.face_id == 'Ana'
+    assert scan.bb.person_scan['gestures'] == ['raising_right_arm']
+    assert scan.bb.top_type == 'blouse'
+
+
+def test_overlapping_torsos_are_ambiguous(scene):
+    from takeshi_tree.behaviors.person_target import select_pose
+    _, _, _, _, pose, _ = scene
+    pose.num_people = 2
+    pose.keypoints = list(pose.keypoints) * 2
+    assert select_pose(pose, (50, 60)) is None
